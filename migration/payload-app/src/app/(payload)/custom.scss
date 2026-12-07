@@ -138,3 +138,130 @@
     border-bottom: 1px solid var(--theme-elevation-100);
   }
 }
+
+// ------------------------------------------------------------------ hjelp
+// Brukerveiledningen (/admin/hjelp) og lenkene til den (components/help/).
+.ekko-help-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.25em;
+  height: 1.25em;
+  margin-right: 0.45em;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.85em;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ekko-help-nav {
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+  padding: 4px 0;
+}
+
+.ekko-help-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25em;
+  margin: 0 0 calc(var(--base) / 2);
+  color: var(--theme-elevation-650);
+
+  .ekko-help-icon {
+    margin-right: 0.2em;
+  }
+}
+
+.ekko-help-button {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0 0.6em;
+  height: calc(var(--base) * 1.6);
+  border: 1px solid var(--theme-elevation-150);
+  border-radius: var(--style-radius-s, 4px);
+  color: var(--theme-text);
+  text-decoration: none;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--theme-elevation-400);
+  }
+
+  .ekko-help-icon {
+    margin-right: 0.35em;
+  }
+}
+
+// På smal skjerm: bare spørsmålstegnet.
+@media (max-width: 768px) {
+  .ekko-help-button__text {
+    display: none;
+  }
+
+  .ekko-help-button .ekko-help-icon {
+    margin-right: 0;
+  }
+}
+
+.ekko-guide {
+  max-width: 46rem;
+  padding-bottom: calc(var(--base) * 4);
+  line-height: 1.6;
+
+  h2,
+  h3,
+  h1 {
+    scroll-margin-top: calc(var(--base) * 5);
+  }
+
+  h2 {
+    margin-top: calc(var(--base) * 2.5);
+    padding-top: var(--base);
+    border-top: 1px solid var(--theme-elevation-100);
+  }
+
+  h3 {
+    margin-top: calc(var(--base) * 1.5);
+  }
+
+  li + li {
+    margin-top: 0.3em;
+  }
+}
+
+.ekko-guide__bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--base);
+  margin: 0 0 var(--base);
+  padding: calc(var(--base) / 2) 0;
+  background: var(--theme-bg);
+  border-bottom: 1px solid var(--theme-elevation-100);
+}
+
+.ekko-guide__toc {
+  padding: var(--base) calc(var(--base) * 1.5);
+  background: var(--theme-elevation-50);
+  border-radius: var(--style-radius-m, 6px);
+
+  ol {
+    margin: 0;
+    padding-left: 1.2em;
+    columns: 2;
+    column-gap: calc(var(--base) * 2);
+  }
+
+  @media (max-width: 768px) {
+    ol {
+      columns: 1;
+    }
+  }
+}

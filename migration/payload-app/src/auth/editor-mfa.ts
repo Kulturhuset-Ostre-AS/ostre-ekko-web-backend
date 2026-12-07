@@ -35,6 +35,7 @@ import {
   verifyRegistrationResponse,
 } from '@simplewebauthn/server'
 import QRCode from 'qrcode'
+import { logFailedPassword, logSignIn, type SignInMethod } from '../logs/signInLog'
 
 // ---------------------------------------------------------------- oppsett
 const ISSUER = 'Østre / EKKO'
@@ -211,15 +212,19 @@ const hasFactor = (u: EditorDoc) => hasTotp(u) || passkeysOf(u).length > 0
 const isCodeLocked = (u: EditorDoc) => Boolean(u.mfaLockUntil && new Date(u.mfaLockUntil).getTime() > Date.now())
 const LOCKED_MSG = 'For mange feil koder. Vent et kvarter og prøv igjen.'
 
-async function codeFailed(req: PayloadRequest, u: EditorDoc) {
+async function codeFailed(req: PayloadRequest, u: EditorDoc, method: SignInMethod) {
   const n = (u.mfaFailedAttempts || 0) + 1
   await saveUser(req, u.id, n >= MAX_CODE_FAILURES
     ? { mfaFailedAttempts: 0, mfaLockUntil: new Date(Date.now() + CODE_LOCK_MS).toISOString() }
     : { mfaFailedAttempts: n })
+  await logSignIn(req.payload, u, method, n >= MAX_CODE_FAILURES ? 'codeLocked' : 'wrongCode')
 }
 
-/** Lager en vanlig Payload-økt for brukeren og returnerer Set-Cookie for payload-token. */
-async function issueSession(req: PayloadRequest, id: string | number): Promise<string> {
+/**
+ * Lager en vanlig Payload-økt for brukeren og returnerer Set-Cookie for payload-token.
+ * Innloggingen føres i innloggingsloggen (src/logs/signInLog.ts) med måten den skjedde på.
+ */
+async function issueSession(req: PayloadRequest, id: string | number, method: SignInMethod): Promise<string> {
   const collectionConfig = req.payload.collections.users.config
   const user = (await loadUser(req, id)) as any
   user.collection = 'users'
@@ -232,6 +237,7 @@ async function issueSession(req: PayloadRequest, id: string | number): Promise<s
     tokenExpiration: collectionConfig.auth.tokenExpiration,
   })
   await saveUser(req, id, { mfaFailedAttempts: 0, mfaLockUntil: null, mfaEmailCodeHash: null, mfaEmailCodeExpires: null })
+  await logSignIn(req.payload, user, method, 'ok')
   return generatePayloadCookie({ collectionAuthConfig: collectionConfig.auth, cookiePrefix: req.payload.config.cookiePrefix, token })
 }
 
@@ -315,8 +321,13 @@ const passwordStep: Endpoint = {
       await req.payload.login({ collection: 'users', data: { email, password }, context: { ekkoMfa: 'check' } })
     } catch (e: any) {
       if (e instanceof PasswordVerified || e?.message === 'ekko-mfa:password-verified') uid = e.uid
-      else if (e?.name === 'LockedAuth') return reply(req, 429, { error: 'Kontoen er midlertidig låst etter for mange feil passord. Prøv igjen om ti minutter.' })
-      else return reply(req, 401, { error: 'Feil e-post eller passord.' })
+      else if (e?.name === 'LockedAuth') {
+        await logFailedPassword(req.payload, email, 'locked')
+        return reply(req, 429, { error: 'Kontoen er midlertidig låst etter for mange feil passord. Prøv igjen om ti minutter.' })
+      } else {
+        await logFailedPassword(req.payload, email, 'wrongPassword')
+        return reply(req, 401, { error: 'Feil e-post eller passord.' })
+      }
     }
     if (uid == null) return reply(req, 500, { error: 'Uventet svar fra innloggingen.' })
     const u = await loadUser(req, uid)
@@ -349,7 +360,7 @@ const codeStep: Endpoint = {
       const step = verifyTotp(decrypt(u.mfaTotpSecret), raw.replace(/\s/g, ''), u.mfaTotpLastStep)
       if (step != null) {
         await saveUser(req, u.id, { mfaTotpLastStep: step })
-        return reply(req, 200, { ok: true }, [await issueSession(req, u.id), ...clearState()])
+        return reply(req, 200, { ok: true }, [await issueSession(req, u.id, 'app'), ...clearState()])
       }
     }
     // Reservekode (engangs)
@@ -361,10 +372,10 @@ const codeStep: Endpoint = {
       if (i >= 0) {
         const left = codes.filter((_, j) => j !== i)
         await saveUser(req, u.id, { mfaBackupCodes: left })
-        return reply(req, 200, { ok: true, backupCodesLeft: left.length }, [await issueSession(req, u.id), ...clearState()])
+        return reply(req, 200, { ok: true, backupCodesLeft: left.length }, [await issueSession(req, u.id, 'backup'), ...clearState()])
       }
     }
-    await codeFailed(req, u)
+    await codeFailed(req, u, norm.length === 8 ? 'backup' : 'app')
     return reply(req, 401, { error: 'Koden stemmer ikke. Prøv igjen.' })
   },
 }
@@ -382,7 +393,7 @@ const emailVerify: Endpoint = {
       u.mfaEmailCodeHash && u.mfaEmailCodeExpires && new Date(u.mfaEmailCodeExpires).getTime() > Date.now() &&
       safeEqual(u.mfaEmailCodeHash, hashCode('email', String(code || '').replace(/\D/g, '')))
     if (!ok) {
-      await codeFailed(req, u)
+      await codeFailed(req, u, 'email')
       return reply(req, 401, { error: 'Koden stemmer ikke eller er utløpt.' })
     }
     await saveUser(req, u.id, { mfaEmailCodeHash: null, mfaEmailCodeExpires: null, mfaFailedAttempts: 0 })
@@ -419,7 +430,7 @@ const totpConfirm: Endpoint = {
     const secret = decrypt(u.mfaTotpPending)
     const step = verifyTotp(secret, String(code || '').replace(/\s/g, ''))
     if (step == null) {
-      await codeFailed(req, u)
+      await codeFailed(req, u, actor.duringLogin ? 'email' : 'account')
       return reply(req, 401, { error: 'Koden stemmer ikke. Sjekk at klokka på telefonen går riktig, og prøv neste kode.' })
     }
     const backupCodes = Array.isArray(u.mfaBackupCodes) && u.mfaBackupCodes.length ? null : newBackupCodes()
@@ -430,7 +441,8 @@ const totpConfirm: Endpoint = {
       mfaFailedAttempts: 0,
       ...(backupCodes ? { mfaBackupCodes: backupCodes.map((c) => hashCode('backup', normalizeBackup(c))) } : {}),
     })
-    const cookies = actor.duringLogin ? [await issueSession(req, u.id), ...clearState()] : []
+    await logSignIn(req.payload, u, actor.duringLogin ? 'email' : 'account', 'appAdded')
+    const cookies = actor.duringLogin ? [await issueSession(req, u.id, 'email'), ...clearState()] : []
     return reply(req, 200, { ok: true, backupCodes }, cookies)
   },
 }
@@ -496,7 +508,8 @@ const passkeyRegisterVerify: Endpoint = {
       mfaPasskeys: [...passkeysOf(u).filter((p) => p.id !== pk.id), pk],
       ...(backupCodes ? { mfaBackupCodes: backupCodes.map((c) => hashCode('backup', normalizeBackup(c))) } : {}),
     })
-    const cookies = [cookie(CHALLENGE_COOKIE, '', 0), ...(actor.duringLogin ? [await issueSession(req, u.id), cookie(STATE_COOKIE, '', 0)] : [])]
+    await logSignIn(req.payload, u, actor.duringLogin ? 'email' : 'account', 'passkeyAdded')
+    const cookies = [cookie(CHALLENGE_COOKIE, '', 0), ...(actor.duringLogin ? [await issueSession(req, u.id, 'email'), cookie(STATE_COOKIE, '', 0)] : [])]
     return reply(req, 200, { ok: true, backupCodes }, cookies)
   },
 }
@@ -545,7 +558,7 @@ const passkeyLoginVerify: Endpoint = {
     await saveUser(req, u.id, {
       mfaPasskeys: passkeysOf(u).map((p) => (p.id === pk.id ? { ...p, counter: v.authenticationInfo.newCounter, lastUsedAt: now } : p)),
     })
-    return reply(req, 200, { ok: true }, [await issueSession(req, u.id), ...clearState()])
+    return reply(req, 200, { ok: true }, [await issueSession(req, u.id, 'passkey'), ...clearState()])
   },
 }
 
@@ -573,7 +586,9 @@ const removePasskey: Endpoint = {
     if (uid == null) return reply(req, 401, { error: 'Ikke innlogget.' })
     const { id } = await body(req)
     const u = await loadUser(req, uid)
-    await saveUser(req, uid, { mfaPasskeys: passkeysOf(u).filter((p) => p.id !== id) })
+    const before = passkeysOf(u)
+    await saveUser(req, uid, { mfaPasskeys: before.filter((p) => p.id !== id) })
+    if (before.some((p) => p.id === id)) await logSignIn(req.payload, u, 'account', 'passkeyRemoved')
     return reply(req, 200, { ok: true })
   },
 }
@@ -584,7 +599,9 @@ const removeTotp: Endpoint = {
   handler: async (req) => {
     const uid = sessionUser(req)
     if (uid == null) return reply(req, 401, { error: 'Ikke innlogget.' })
+    const u = await loadUser(req, uid)
     await saveUser(req, uid, { mfaTotpSecret: null, mfaTotpPending: null, mfaTotpLastStep: null })
+    if (hasTotp(u)) await logSignIn(req.payload, u, 'account', 'appRemoved')
     return reply(req, 200, { ok: true })
   },
 }
@@ -597,6 +614,7 @@ const regenerateBackupCodes: Endpoint = {
     if (uid == null) return reply(req, 401, { error: 'Ikke innlogget.' })
     const codes = newBackupCodes()
     await saveUser(req, uid, { mfaBackupCodes: codes.map((c) => hashCode('backup', normalizeBackup(c))) })
+    await logSignIn(req.payload, await loadUser(req, uid), 'account', 'backupCodes')
     return reply(req, 200, { backupCodes: codes })
   },
 }
