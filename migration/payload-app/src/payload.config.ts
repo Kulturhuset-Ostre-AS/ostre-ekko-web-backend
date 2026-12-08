@@ -29,6 +29,9 @@ import { walletEndpoints } from './commerce/wallet'
 import { cardEndpoints } from './commerce/cards'
 import { translateEndpoints } from './commerce/translate'
 import { otpEndpoints } from './commerce/auth-otp'
+import { changeLog } from './logs/changeLog'
+import { SignInLog } from './logs/signInLog'
+import { helpLinks } from './help/plugin'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -85,9 +88,13 @@ export default buildConfig({
       views: {
         // Salgsrapporter (billetter + medlemskap) — /admin/rapporter.
         salesReports: { Component: '/components/SalesReports', path: '/rapporter' },
+        // Brukerveiledningen for redaksjonen — /admin/hjelp (tekst i src/help/guide.tsx).
+        help: { Component: '/components/help/HelpView', path: '/hjelp' },
       },
-      // Personal-lenker i navigasjonen: rapporter, skanner, medlemskort.
-      afterNavLinks: ['/components/StaffNavLinks'],
+      // Personal-lenker i navigasjonen: rapporter, skanner, medlemskort, og
+      // brukerveiledningen. Pluss en hjelpelinje øverst på forsiden i admin.
+      afterNavLinks: ['/components/StaffNavLinks', '/components/help/HelpLinks#NavHelpLink'],
+      beforeDashboard: ['/components/help/HelpLinks#DashboardHelp'],
       // Stor «Østre / EKKO»-overskrift over innloggingsskjemaet, så brukeren
       // ser umiddelbart hvor de er (Payload-logoen alene sier ingenting).
       // Deretter vår egen innlogging (passkey, eller passord + app-kode), som
@@ -120,6 +127,8 @@ export default buildConfig({
     Members,
     Customers,
     Tickets,
+    // Innloggingsloggen (Admin-gruppen). Endringsloggen legges til av pluginen under.
+    SignInLog,
   ],
   globals,
 
@@ -152,7 +161,10 @@ export default buildConfig({
 
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
 
-  plugins: [...gcsPlugins],
+  // changeLog: endringslogg + kroker på alle samlinger/globaler (src/logs/changeLog.ts).
+  // helpLinks: hjelpelenke over hver liste og i hvert dokument (src/help/plugin.ts),
+  // etter changeLog så loggene også får sin.
+  plugins: [...gcsPlugins, changeLog, helpLinks],
 
   // CORS/CSRF so the local React Router frontend (5173/8788) can call the API.
   cors: (process.env.PAYLOAD_CORS || 'http://localhost:5173,http://localhost:8788').split(','),

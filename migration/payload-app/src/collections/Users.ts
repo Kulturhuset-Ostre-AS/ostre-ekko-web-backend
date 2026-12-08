@@ -1,5 +1,6 @@
 import type { CollectionConfig, Field } from 'payload'
 import { editorLoginGuard, editorMfaEndpoints, editorMfaFields, stripResetSession } from '../auth/editor-mfa'
+import { lastSignInField } from '../logs/signInLog'
 
 // Admin users for the Payload control panel. First user is created on first boot.
 // Innlogging: passkey, eller passord + kode fra autentiseringsapp (src/auth/editor-mfa.ts).
@@ -11,7 +12,7 @@ export const Users: CollectionConfig = {
     // Header: `Authorization: users API-Key <key>`.
     useAPIKey: true,
   },
-  admin: { useAsTitle: 'email' },
+  admin: { useAsTitle: 'email', defaultColumns: ['email', 'name', 'lastSignIn'] },
   endpoints: editorMfaEndpoints,
   hooks: {
     beforeLogin: [editorLoginGuard],
@@ -19,6 +20,8 @@ export const Users: CollectionConfig = {
   },
   fields: [
     { name: 'name', type: 'text' },
+    // Fra innloggingsloggen (src/logs/signInLog.ts).
+    lastSignInField,
     // «Sikkerhet» på kontosiden: passkeys, autentiseringsapp og reservekoder.
     {
       name: 'mfaSecurity',
