@@ -83,9 +83,15 @@ resource "google_sql_database_instance" "pg" {
     disk_type         = "PD_SSD"
     disk_autoresize   = true
 
+    # Google's own deletion protection: the instance can't be deleted in the
+    # console or with gcloud either (sql_deletion_protection above only stops
+    # Terraform). Turned on by hand 6 November 2026, kept here so apply doesn't undo it.
+    deletion_protection_enabled = true
+
     backup_configuration {
-      enabled    = true
-      start_time = var.db_backup_start_time
+      enabled                        = true
+      start_time                     = var.db_backup_start_time
+      point_in_time_recovery_enabled = true
     }
 
     ip_configuration {
@@ -127,6 +133,12 @@ resource "google_storage_bucket" "media" {
   location                    = var.region
   uniform_bucket_level_access = true
   force_destroy               = var.media_bucket_force_destroy
+
+  # An overwritten or deleted file stays as an earlier version and can be
+  # brought back. Turned on by hand 6 November 2026.
+  versioning {
+    enabled = true
+  }
 
   depends_on = [google_project_service.apis]
 }
@@ -316,6 +328,12 @@ resource "google_cloud_run_v2_service" "payload" {
           memory = "2Gi"
           cpu    = "1"
         }
+
+        # CPU only while a request is being handled. Unset means "always
+        # allocated" in this provider, which bills a full vCPU around the clock.
+        # The min instance stays warm at the much lower idle rate. Work that
+        # must finish has to be awaited before the response is sent.
+        cpu_idle = true
       }
 
       volume_mounts {

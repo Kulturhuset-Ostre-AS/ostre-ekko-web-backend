@@ -94,5 +94,30 @@ image-only rollout without Terraform, `deploy/payload/deploy-cloud-run.sh`.
   for this app; revisit if policy forbids secrets in the revision spec.
 - **Cold starts**: `cloud_run_min_instances` defaults to `0` (cheapest). Set it to `1`
   to keep the admin warm at a small always-on cost.
+- **CPU allocation** (12 December 2026): CPU is only allocated during requests
+  (`cpu_idle = true`), with one warm instance kept. Before this it was always
+  allocated, by default rather than by choice. Code that runs after the response
+  is sent can stall, so await emails, logs and the like before responding.
 - **Public invoker**: the Cloud Run URL is world-reachable (`allUsers` run.invoker);
   Payload enforces its own auth on `/admin`.
+
+## Backup (changed by hand, 5 November 2026)
+
+Done with `gcloud` in `ekko-payload`, not Terraform, on `ekko-payload-pg`:
+
+- On-demand backup taken first (ID `1793888408235`).
+- Point-in-time recovery is on, with 7 days of logs.
+
+On 6 November 2026, also by hand with `gcloud`:
+
+- Google's own deletion protection (`deletionProtectionEnabled`) on `ekko-payload-pg`. The instance can't be deleted in the console or with `gcloud` until it is turned off. `sql_deletion_protection` in Terraform only stops Terraform.
+- Versioning on the media bucket `ekko-payload-media-040d956a`. An overwritten or deleted file stays as an earlier version.
+
+All three settings (point-in-time recovery, deletion protection, versioning) are now in `terraform-payload/main.tf` too, and `terraform plan` on the instance and the bucket shows no changes.
+
+Still open:
+
+- Keeping backups if the instance is deleted (`retainBackupsOnDelete`).
+- A second copy to Backblaze B2. Sindre says the customer has approved it.
+
+`gcloud` with this account needs `CLOUDSDK_CONFIG=~/.config/gcloud-ekko` on Sindre's Mac, because the default configuration's login asks for a password.
