@@ -94,5 +94,9 @@ image-only rollout without Terraform, `deploy/payload/deploy-cloud-run.sh`.
   for this app; revisit if policy forbids secrets in the revision spec.
 - **Cold starts**: `cloud_run_min_instances` defaults to `0` (cheapest). Set it to `1`
   to keep the admin warm at a small always-on cost.
+- **CPU allocation** (12 December 2026): CPU is only allocated during requests
+  (`cpu_idle = true`), with one warm instance kept. Before this it was always
+  allocated, by default rather than by choice. Code that runs after the response
+  is sent can stall, so await emails, logs and the like before responding.
 - **Public invoker**: the Cloud Run URL is world-reachable (`allUsers` run.invoker);
   Payload enforces its own auth on `/admin`.

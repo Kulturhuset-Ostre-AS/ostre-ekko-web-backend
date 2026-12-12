@@ -316,6 +316,12 @@ resource "google_cloud_run_v2_service" "payload" {
           memory = "2Gi"
           cpu    = "1"
         }
+
+        # CPU only while a request is being handled. Unset means "always
+        # allocated" in this provider, which bills a full vCPU around the clock.
+        # The min instance stays warm at the much lower idle rate. Work that
+        # must finish has to be awaited before the response is sent.
+        cpu_idle = true
       }
 
       volume_mounts {
