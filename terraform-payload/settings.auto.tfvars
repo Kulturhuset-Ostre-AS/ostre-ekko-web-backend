@@ -10,9 +10,10 @@
 project_id = "ekko-payload"
 region     = "europe-north1"
 
-# Built 2026-08-02 from commit caa5749 (medlemskort + konto-kobling).
+# Built 2026-12-08 from commit f98dabb (endringslogg, innloggingslogg, brukerveiledning; Next 16.5.1).
+# Deployed with deploy-cloud-run.sh as revision ekko-payload-00033-bmv.
 # CI can override per-run via the workflow's payload_image input (-var wins).
-payload_image = "europe-north1-docker.pkg.dev/ekko-payload/ekko-payload/payload:d816c81"
+payload_image = "europe-north1-docker.pkg.dev/ekko-payload/ekko-payload/payload:f98dabb"
 
 # Custom domains: admin.ekko.no = permanent admin/API domain,
 # payload-api.ekko.no = customer-facing API (same service, separate host so
