@@ -106,6 +106,16 @@ describe('billettkjøp', () => {
   })
 })
 
+it('teller bare gyldige billetter av samme type som solgt', async () => {
+  const [ordinary, other] = [{ ...TYPES[0], quantity: 1 }, { ...TYPES[0], name: 'Student', quantity: 1 }]
+  event = await t.payload.update({ collection: 'events', id: event.id, data: { ticketTypes: [ordinary, other] } })
+  const { tickets: [ticket] } = await bought()
+  assert.equal((await buy([{ typeId: type(0), quantity: 1 }])).status, 409)
+  assert.equal((await buy([{ typeId: type(1), quantity: 1 }])).status, 200)
+  await t.payload.update({ collection: 'tickets', id: ticket.id, data: { status: 'refunded' } })
+  assert.equal((await buy([{ typeId: type(0), quantity: 1 }])).status, 200)
+})
+
 describe('betaling', () => {
   it('kan ikke avbrytes etter at den er fullført', async () => {
     const { orderId } = await bought()
