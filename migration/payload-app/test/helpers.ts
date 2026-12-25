@@ -16,11 +16,12 @@ process.env.PAYLOAD_MIGRATING = 'true' // skjemaet skal komme fra migreringene, 
 for (const name of ['GCS_BUCKET', 'RESEND_API_KEY', 'PAYMENT_PROVIDER']) delete process.env[name]
 
 const BASE = 'http://localhost:3000/api'
-const PASSWORD = 'test-passord-123'
+export const PASSWORD = 'test-passord-123'
 export const PREVIEW = { 'x-preview-secret': process.env.PREVIEW_SECRET }
 
 type Headers = Record<string, string>
-export type Result = { status: number; body: any }
+export type Result = { status: number; body: any; cookies: Record<string, string>; setCookie: string[] }
+export type Mail = { to: string; subject: string; html?: string; text?: string }
 
 export async function startPayload() {
   const { getPayload, handleEndpoints } = await import('payload')
@@ -31,20 +32,29 @@ export async function startPayload() {
   await (payload.db as any).drizzle.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
   await payload.db.migrate()
 
+  const mails: Mail[] = []
+  payload.sendEmail = async (message) => {
+    mails.push(message as Mail)
+  }
+
   const init = (method: string, headers: Headers, body?: unknown): RequestInit => ({
     method,
-    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { ...(body === undefined || body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...headers },
+    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
   })
 
   const rest = async (method: string, path: string, headers: Headers = {}, body?: unknown): Promise<Result> => {
     const res = await handleEndpoints({ config, request: new Request(BASE + path, init(method, headers, body)) })
     const text = await res.text()
+    const setCookie = res.headers.getSetCookie()
+    const cookies = Object.fromEntries(setCookie.map((c) => c.split(';')[0].split(/=(.*)/s).slice(0, 2)))
+    let parsed: unknown = text
     try {
-      return { status: res.status, body: JSON.parse(text) }
+      parsed = JSON.parse(text)
     } catch {
-      return { status: res.status, body: text }
+      // HTML, CSV og bilder
     }
+    return { status: res.status, body: parsed, cookies, setCookie }
   }
 
   const graphql = async (query: string, headers: Headers = {}, variables = {}): Promise<any> => {
@@ -52,15 +62,19 @@ export async function startPayload() {
     return (await post(new Request(`${BASE}/graphql?locale=nb`, init('POST', headers, { query, variables })))).json()
   }
 
+  /** Registrerer og logger inn en kunde slik nettsiden gjør. */
+  const signUp = async (email: string) => {
+    const registered = await rest('POST', '/customers', {}, { email, password: PASSWORD })
+    const login = await rest('POST', '/customers/login', {}, { email, password: PASSWORD })
+    if (!login.body.token) throw new Error(`Kundeinnlogging feilet: ${JSON.stringify(login.body)}`)
+    return { id: registered.body.doc.id as number, headers: { Authorization: `JWT ${login.body.token}` } }
+  }
+
   const editor = await payload.create({
     collection: 'users',
     data: { email: 'redaksjon@example.com', password: PASSWORD, enableAPIKey: true, apiKey: 'test-api-key' } as any,
   })
-  // Kunden registrerer seg selv, slik hvem som helst kan gjøre.
-  const credentials = { email: 'kunde@example.com', password: PASSWORD }
-  const registered = await rest('POST', '/customers', {}, credentials)
-  const login = await rest('POST', '/customers/login', {}, credentials)
-  if (!login.body.token) throw new Error(`Kundeinnlogging feilet: ${JSON.stringify(login.body)}`)
+  const customer = await signUp('kunde@example.com') // hvem som helst kan registrere seg
 
   return {
     config: await config,
@@ -68,8 +82,10 @@ export async function startPayload() {
     rest,
     graphql,
     editorId: editor.id,
-    customerId: registered.body.doc.id as number,
-    customer: { Authorization: `JWT ${login.body.token}` },
+    mails,
+    signUp,
+    customerId: customer.id,
+    customer: customer.headers,
     editor: { Authorization: 'users API-Key test-api-key' },
   }
 }

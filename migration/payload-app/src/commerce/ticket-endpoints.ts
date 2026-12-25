@@ -72,6 +72,13 @@ const checkout: Endpoint = {
     const d = (req.data || {}) as { eventId?: number | string; items?: { typeId: string; quantity: number }[] }
     const items = Array.isArray(d.items) ? d.items.filter((i) => i && i.typeId && Number(i.quantity) > 0) : []
     if (!d.eventId || items.length === 0) return json(req, 400, { error: 'eventId og items kreves' })
+    // Hele billetter: 0,01 billett ville kostet 1 % og likevel gitt én. Linjer med samme
+    // type slås sammen, ellers sjekkes hver av dem mot hele restantallet.
+    const quantities = new Map<string, number>()
+    for (const { typeId, quantity } of items) {
+      if (!Number.isInteger(Number(quantity))) return json(req, 400, { error: 'Ugyldig antall' })
+      quantities.set(typeId, (quantities.get(typeId) ?? 0) + Number(quantity))
+    }
 
     const event = await findPublicEvent(req, String(d.eventId))
     if (!event) return json(req, 404, { error: 'event not found' })
@@ -80,10 +87,10 @@ const checkout: Endpoint = {
 
     // Server-side price + stock validation per row.
     const lines = []
-    for (const item of items) {
-      const row = (event.ticketTypes || []).find((r: any) => r.id === item.typeId)
+    for (const [typeId, quantity] of quantities) {
+      const row = (event.ticketTypes || []).find((r: any) => r.id === typeId)
       if (!row || !row.onSale) return json(req, 400, { error: 'Ugyldig billettype' })
-      const qty = Math.min(Number(item.quantity), 10) // per-order sanity cap
+      const qty = Math.min(quantity, 10) // per-order sanity cap
       const left = await remainingFor(req.payload, event.id, row)
       if (left < qty) return json(req, 409, { error: `Utsolgt / for få igjen: ${row.name}` })
       lines.push({ typeId: row.id as string, name: row.name as string, unitPriceOre: Math.round(row.priceKr * 100), quantity: qty })
