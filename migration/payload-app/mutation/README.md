@@ -10,8 +10,9 @@ feilmeldinger og e-poster.
 
 **På GitHub** (`payload-mutation`): en pull request prøver bare linjene som er endret, eller alt
 hvis noe i `mutation/` er endret. En merge prøver alt, med én jobb per fil
-(store filer er delt). Resultatet står i
-oppsummeringen av kjøringen, og hele rapporten ligger som vedlegg der.
+(store filer er delt). Da feiler jobben hvis færre enn 45 % av mutantene blir drept (`break`);
+i en pull request er resultatet bare til opplysning. Det står i oppsummeringen av kjøringen, og
+hele rapporten ligger som vedlegg der.
 
 **Lokalt**, gjerne én fil om gangen. Databasebrukeren må kunne opprette databaser, for hver
 arbeider får sin egen:

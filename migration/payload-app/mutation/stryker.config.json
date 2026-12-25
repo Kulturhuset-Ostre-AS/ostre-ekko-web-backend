@@ -28,6 +28,7 @@
   "ignorePatterns": [".next", "dist", "build", "media-uploads", "public"],
   "reporters": ["clear-text", "progress-append-only", "html"],
   "clearTextReporter": { "allowColor": false, "logTests": false },
+  "thresholds": { "high": 80, "low": 60, "break": 45 },
   "concurrency": 4,
   "timeoutMS": 20000,
   "disableTypeChecks": false

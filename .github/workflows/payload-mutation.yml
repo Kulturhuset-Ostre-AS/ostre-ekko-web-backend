@@ -79,6 +79,8 @@ jobs:
           cache-dependency-path: migration/payload-app/**/package-lock.json
       - run: npm ci && npm ci --prefix mutation
       - name: Mutation testing
+        # A handful of changed lines gives too few mutants for the score limit to mean anything.
+        continue-on-error: ${{ matrix.job.name == 'endrede linjer' }}
         env:
           TEST_DATABASE_URI: postgres://payload:payload@localhost:5432/payload_test
           MUTATE: ${{ matrix.job.mutate }}
