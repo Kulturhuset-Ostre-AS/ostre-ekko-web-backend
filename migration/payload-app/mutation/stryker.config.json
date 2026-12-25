@@ -1,0 +1,34 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "npm",
+  "testRunner": "tap",
+  "plugins": ["@stryker-mutator/tap-runner"],
+  "tap": {
+    "testFiles": ["test/*.test.ts"],
+    "nodeArgs": ["--import", "tsx", "--import", "./mutation/setup.mjs", "--test-reporter=tap", "--test-force-exit", "-r", "{{hookFile}}", "{{testFile}}"],
+    "forceBail": true
+  },
+  "coverageAnalysis": "perTest",
+  "mutate": [
+    "src/access.ts",
+    "src/versioned.ts",
+    "src/preview.ts",
+    "src/auth/editor-mfa.ts",
+    "src/logs/staff.ts",
+    "src/logs/signInLog.ts",
+    "src/commerce/auth-otp.ts",
+    "src/commerce/endpoints.ts",
+    "src/commerce/fulfil.ts",
+    "src/commerce/provider.ts",
+    "src/commerce/qr.ts",
+    "src/commerce/seasons.ts",
+    "src/commerce/ticket-endpoints.ts"
+  ],
+  "mutator": { "excludedMutations": ["StringLiteral"] },
+  "ignorePatterns": [".next", "dist", "build", "media-uploads", "public"],
+  "reporters": ["clear-text", "progress-append-only", "html"],
+  "clearTextReporter": { "allowColor": false, "logTests": false },
+  "concurrency": 4,
+  "timeoutMS": 20000,
+  "disableTypeChecks": false
+}

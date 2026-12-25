@@ -1,0 +1,95 @@
+# Mutation testing of the Payload app: breaks the code on purpose, one change at a time,
+# and checks that a test fails. See migration/payload-app/mutation/README.md.
+#
+# Pull requests test only the changed lines. Merges test every file listed in
+# mutation/stryker.config.json, one job per file. So does a pull request that changes the
+# setup in mutation/. (A weekly schedule would only work from the default branch, where the
+# Payload app does not live yet.)
+name: payload-mutation
+
+on:
+  pull_request:
+    paths:
+      - 'migration/payload-app/src/**'
+      - 'migration/payload-app/mutation/**'
+      - '.github/workflows/payload-mutation.yml'
+  push:
+    branches: [main, feat/payload-cloud-deploy]
+    paths:
+      - 'migration/payload-app/src/**'
+      - 'migration/payload-app/test/**'
+      - 'migration/payload-app/mutation/**'
+      - '.github/workflows/payload-mutation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: payload-mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # with pipefail, so that tee does not hide a failure
+    working-directory: migration/payload-app
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          jobs=$(node mutation/plan.mjs $BASE)
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
+  mutation:
+    needs: plan
+    if: needs.plan.outputs.jobs != '[]'
+    name: ${{ matrix.job.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: payload
+          POSTGRES_PASSWORD: payload
+          POSTGRES_DB: payload_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U payload -d payload_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: migration/payload-app/**/package-lock.json
+      - run: npm ci && npm ci --prefix mutation
+      - name: Mutation testing
+        env:
+          TEST_DATABASE_URI: postgres://payload:payload@localhost:5432/payload_test
+          MUTATE: ${{ matrix.job.mutate }}
+        run: npm run test:mutation -- --mutate "$MUTATE" | tee mutation.log
+      - name: Summary
+        if: always()
+        run: |
+          { echo '```'; sed -n '/^All tests/,$p' mutation.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-${{ strategy.job-index }}
+          path: migration/payload-app/reports/mutation/
+          if-no-files-found: ignore

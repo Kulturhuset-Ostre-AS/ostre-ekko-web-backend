@@ -27,6 +27,7 @@ export async function startPayload() {
   const { getPayload, handleEndpoints } = await import('payload')
   const { GRAPHQL_POST } = await import('@payloadcms/next/routes')
   const config = (await import('../src/payload.config')).default
+  ;(await config).typescript.autoGenerate = false // ellers starter Payload en egen prosess som lager typer
   const payload: Payload = await getPayload({ config })
   payload.logger.level = 'silent' // avviste forespørsler er poenget her, ikke støy
   await (payload.db as any).drizzle.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')

@@ -8,3 +8,5 @@ payload-types.ts
 generated-schema.graphql
 *.tsbuildinfo
 next-env.d.ts
+reports
+.stryker-tmp
