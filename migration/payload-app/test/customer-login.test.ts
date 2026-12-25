@@ -89,6 +89,32 @@ describe('glemt passord med engangskode', () => {
     assert.equal((await login()).status, 200)
   })
 
+  it('koden varer i ti minutter og slettes når den er brukt', async () => {
+    const stored = async () => (await t.payload.findByID({ collection: 'customers', id: customer.id, showHiddenFields: true })) as any
+    const { code } = await requestCode(` ${email.toUpperCase()} `)
+    const minutes = (new Date((await stored()).otpExpiresAt).getTime() - Date.now()) / 60_000
+    assert.ok(minutes > 9 && minutes <= 10, String(minutes))
+    assert.equal((await verify(code)).status, 200)
+    const { otpCodeHash, otpResetToken, otpExpiresAt } = await stored()
+    assert.deepEqual([otpCodeHash, otpResetToken, otpExpiresAt], [null, null, null])
+  })
+
+  it('koden lagres hashet med hemmeligheten vår', async () => {
+    const { code } = await requestCode()
+    process.env.PAYLOAD_SECRET = 'annen'
+    try {
+      assert.equal((await verify(code)).status, 400)
+    } finally {
+      process.env.PAYLOAD_SECRET = 'test-secret'
+    }
+    assert.equal((await verify(code)).status, 200)
+  })
+
+  it('sender bare koden, ikke også en lenke', async () => {
+    await requestCode()
+    assert.equal(t.mails.length, 1)
+  })
+
   it('godtar ikke utløpt kode, en annens kode eller for kort passord', async () => {
     const { code } = await requestCode()
     const other = `annen${n}@example.com`

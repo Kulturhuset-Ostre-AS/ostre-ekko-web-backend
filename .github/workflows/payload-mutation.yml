@@ -1,10 +1,10 @@
 # Mutation testing of the Payload app: breaks the code on purpose, one change at a time,
 # and checks that a test fails. See migration/payload-app/mutation/README.md.
 #
-# Pull requests test only the changed lines. Merges test every file listed in
-# mutation/stryker.config.json, one job per file. So does a pull request that changes the
-# setup in mutation/. (A weekly schedule would only work from the default branch, where the
-# Payload app does not live yet.)
+# Pull requests test only the changed lines, or everything if they change the setup in
+# mutation/. Merges test every file listed in mutation/stryker.config.json, one job per file
+# or part of a large file. (A weekly schedule would only work from the default branch, where
+# the Payload app does not live yet.)
 name: payload-mutation
 
 on:

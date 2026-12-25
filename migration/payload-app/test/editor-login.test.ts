@@ -330,6 +330,21 @@ describe('kontoen', () => {
     assert.equal(await whoAmI(token), null)
   })
 
+  it('innloggingsloggen setter «sist innlogget», og er stengt for API-nøkler', async () => {
+    const lastSignIn = async () => (await t.payload.findByID({ collection: 'users', id: user.id })).lastSignIn
+    await passwordStep('feil-passord')
+    assert.equal(await lastSignIn() ?? null, null)
+    const { token } = await enroll()
+    assert.ok(await lastSignIn())
+    await t.rest('PATCH', `/users/${user.id}`, bearer(token), { lastSignIn: '2000-01-01' })
+    assert.ok(!String(await lastSignIn()).startsWith('2000'))
+    for (const slug of ['sign-in-log', 'change-log']) {
+      assert.equal((await t.rest('GET', `/${slug}`, bearer(token))).status, 200, slug)
+      assert.equal((await t.rest('GET', `/${slug}`, t.editor)).status, 403, slug)
+      assert.equal((await t.rest('POST', `/${slug}`, bearer(token), {})).status, 403, slug)
+    }
+  })
+
   it('endringer havner i endringsloggen med navn, men loggen kan ikke endres', async () => {
     const { token } = await enroll()
     const { body } = await t.rest('POST', '/tags', bearer(token), { title: `Merke ${n}`, slug: `merke-${n}` })

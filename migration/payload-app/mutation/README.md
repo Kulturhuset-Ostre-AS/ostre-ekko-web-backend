@@ -9,7 +9,8 @@ og billetter. Endrede tekster (`StringLiteral`) er slått av, siden de mest gir 
 feilmeldinger og e-poster.
 
 **På GitHub** (`payload-mutation`): en pull request prøver bare linjene som er endret, eller alt
-hvis noe i `mutation/` er endret. En merge prøver alt, med én jobb per fil. Resultatet står i
+hvis noe i `mutation/` er endret. En merge prøver alt, med én jobb per fil
+(store filer er delt). Resultatet står i
 oppsummeringen av kjøringen, og hele rapporten ligger som vedlegg der.
 
 **Lokalt**, gjerne én fil om gangen. Databasebrukeren må kunne opprette databaser, for hver
