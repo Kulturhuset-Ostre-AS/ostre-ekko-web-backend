@@ -1,5 +1,6 @@
-import type { Endpoint, PayloadRequest } from 'payload'
+import type { Endpoint, PayloadRequest, Where } from 'payload'
 import { addDataAndFileToRequest, headersWithCors } from 'payload'
+import { publicNow } from '../versioned'
 import { getProvider } from './provider'
 import { remainingFor } from './fulfil'
 import { verifyQrPayload, qrUrlFor, normalizeQrScan } from './qr'
@@ -19,12 +20,13 @@ const json = (req: PayloadRequest, status: number, body: unknown) =>
 const isCustomer = (req: PayloadRequest) => Boolean(req.user && req.user.collection === 'customers')
 const isAdmin = (req: PayloadRequest) => Boolean(req.user && req.user.collection === 'users')
 
-async function findEvent(req: PayloadRequest, ref: string) {
+/** Arrangementet for en id eller slug, bare hvis det er synlig for publikum nå:
+ * local API går utenom tilgangsreglene, så kladder må filtreres bort her. */
+async function findPublicEvent(req: PayloadRequest, ref: string) {
   const byId = Number(ref)
-  if (Number.isFinite(byId) && String(byId) === ref) {
-    return req.payload.findByID({ collection: 'events', id: byId, depth: 0, fallbackLocale: 'en' }).catch(() => null)
-  }
-  const r = await req.payload.find({ collection: 'events', where: { slug: { equals: ref } }, limit: 1, depth: 0, fallbackLocale: 'en' })
+  const match: Where = Number.isSafeInteger(byId) && String(byId) === ref ? { id: { equals: byId } } : { slug: { equals: ref } }
+  // fallbackLocale en: billettnavn skrevet kun i EN-visning skal ikke bli null i snapshotet (jf. ordre 6).
+  const r = await req.payload.find({ collection: 'events', where: { and: [match, publicNow()] }, limit: 1, depth: 0, fallbackLocale: 'en' })
   return r.docs[0] || null
 }
 
@@ -34,7 +36,7 @@ const availability: Endpoint = {
   handler: async (req) => {
     const ref = new URL(req.url || '', 'http://x').searchParams.get('event')
     if (!ref) return json(req, 400, { error: 'event param required' })
-    const event = await findEvent(req, ref)
+    const event = await findPublicEvent(req, ref)
     if (!event) return json(req, 404, { error: 'event not found' })
     // TicketCo-lenke OVERSTYRER internt billettsystem (glidende overgang):
     // eksterne arrangementer eksponerer ingen interne billettyper.
@@ -70,19 +72,25 @@ const checkout: Endpoint = {
     const d = (req.data || {}) as { eventId?: number | string; items?: { typeId: string; quantity: number }[] }
     const items = Array.isArray(d.items) ? d.items.filter((i) => i && i.typeId && Number(i.quantity) > 0) : []
     if (!d.eventId || items.length === 0) return json(req, 400, { error: 'eventId og items kreves' })
+    // Hele billetter: 0,01 billett ville kostet 1 % og likevel gitt én. Linjer med samme
+    // type slås sammen, ellers sjekkes hver av dem mot hele restantallet.
+    const quantities = new Map<string, number>()
+    for (const { typeId, quantity } of items) {
+      if (!Number.isInteger(Number(quantity))) return json(req, 400, { error: 'Ugyldig antall' })
+      quantities.set(typeId, (quantities.get(typeId) ?? 0) + Number(quantity))
+    }
 
-    // fallbackLocale en: billettnavn skrevet kun i EN-visning skal ikke bli null i snapshotet (jf. ordre 6).
-    const event = await req.payload.findByID({ collection: 'events', id: d.eventId, depth: 0, fallbackLocale: 'en' }).catch(() => null)
+    const event = await findPublicEvent(req, String(d.eventId))
     if (!event) return json(req, 404, { error: 'event not found' })
     // TicketCo-lenken overstyrer internt salg — håndheves server-side.
     if (event.ticketLink) return json(req, 409, { error: 'Arrangementet selges via ekstern billettleverandør' })
 
     // Server-side price + stock validation per row.
     const lines = []
-    for (const item of items) {
-      const row = (event.ticketTypes || []).find((r: any) => r.id === item.typeId)
+    for (const [typeId, quantity] of quantities) {
+      const row = (event.ticketTypes || []).find((r: any) => r.id === typeId)
       if (!row || !row.onSale) return json(req, 400, { error: 'Ugyldig billettype' })
-      const qty = Math.min(Number(item.quantity), 10) // per-order sanity cap
+      const qty = Math.min(quantity, 10) // per-order sanity cap
       const left = await remainingFor(req.payload, event.id, row)
       if (left < qty) return json(req, 409, { error: `Utsolgt / for få igjen: ${row.name}` })
       lines.push({ typeId: row.id as string, name: row.name as string, unitPriceOre: Math.round(row.priceKr * 100), quantity: qty })

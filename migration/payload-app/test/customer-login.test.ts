@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import { after, before, beforeEach, describe, it } from 'node:test'
+import { PASSWORD, startPayload } from './helpers'
+
+/** Kundekontoer: innlogging, glemt passord med engangskode, og hva kontoen lekker. */
+
+let t: Awaited<ReturnType<typeof startPayload>>
+let n = 0
+let email: string
+let customer: Awaited<ReturnType<typeof t.signUp>>
+
+before(async () => {
+  t = await startPayload()
+})
+after(() => t?.payload.destroy())
+beforeEach(async () => {
+  email = `kunde${++n}@example.com`
+  customer = await t.signUp(email)
+  t.mails.length = 0
+})
+
+const NEW = 'nytt-passord-123'
+const login = (password = PASSWORD) => t.rest('POST', '/customers/login', {}, { email, password })
+const requestCode = async (to = email) => {
+  const res = await t.rest('POST', '/commerce/auth/otp/request', {}, { email: to })
+  return { res, code: /^\d{6}/.exec(t.mails.at(-1)?.subject ?? '')?.[0] ?? '' }
+}
+const verify = (code: string, password = NEW, of = email) =>
+  t.rest('POST', '/commerce/auth/otp/verify', {}, { email: of, code, password })
+const wrong = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, '0')
+
+describe('innlogging', () => {
+  it('virker med riktig passord, og økten gjelder ikke som redaktør', async () => {
+    const res = await login()
+    assert.equal(res.status, 200)
+    assert.match(res.setCookie[0], /HttpOnly/)
+    const headers = { Authorization: `JWT ${res.body.token}` }
+    assert.equal((await t.rest('GET', '/customers/me', headers)).body.user.email, email)
+    assert.equal((await t.rest('GET', '/users/me', headers)).body.user, null)
+  })
+
+  it('låses etter ti feil passord', async () => {
+    for (let i = 0; i < 10; i++) assert.notEqual((await login('feil-passord')).status, 200)
+    assert.notEqual((await login()).status, 200)
+  })
+
+  it('cookien virker bare fra våre egne nettsteder', async () => {
+    const { cookies } = await login()
+    const me = async (Origin: string) =>
+      (await t.rest('GET', '/customers/me', { Cookie: `payload-token=${cookies['payload-token']}`, Origin })).body.user?.email ?? null
+    assert.equal(await me('http://localhost:5173'), email)
+    assert.equal(await me('https://falsk.example.com'), null)
+  })
+
+  it('utlogging avslutter økten', async () => {
+    assert.equal((await t.rest('POST', '/customers/logout', customer.headers)).status, 200)
+    assert.equal((await t.rest('GET', '/customers/me', customer.headers)).body.user, null)
+  })
+
+  it('samme e-post kan ikke registreres to ganger', async () => {
+    assert.equal((await t.rest('POST', '/customers', {}, { email, password: NEW })).status, 400)
+    assert.equal((await login()).status, 200)
+  })
+})
+
+describe('glemt passord med engangskode', () => {
+  it('bytter passordet, og koden virker én gang', async () => {
+    const { code } = await requestCode()
+    assert.equal((await verify(code)).status, 200)
+    assert.equal((await login()).status, 401)
+    assert.equal((await login(NEW)).status, 200)
+    assert.equal((await verify(code, 'enda-et-passord')).status, 400)
+  })
+
+  it('avslører ikke om kontoen finnes', async () => {
+    const known = await requestCode()
+    const unknown = await requestCode('finnes-ikke@example.com')
+    assert.deepEqual([unknown.res.status, unknown.res.body], [known.res.status, known.res.body])
+    assert.equal(t.mails.length, 1)
+    const a = await verify(wrong(known.code))
+    const b = await verify('123456', NEW, 'finnes-ikke@example.com')
+    assert.deepEqual([b.status, b.body], [a.status, a.body])
+  })
+
+  it('stenger etter fem feil forsøk, også for riktig kode', async () => {
+    const { code } = await requestCode()
+    for (let i = 0; i < 5; i++) assert.equal((await verify(wrong(code))).status, 400)
+    assert.equal((await verify(code)).status, 429)
+    assert.equal((await login()).status, 200)
+  })
+
+  it('godtar ikke utløpt kode, en annens kode eller for kort passord', async () => {
+    const { code } = await requestCode()
+    const other = `annen${n}@example.com`
+    await t.signUp(other)
+    assert.equal((await verify(code, NEW, other)).status, 400)
+    assert.equal((await verify(code, 'kort')).status, 400)
+    await t.payload.update({ collection: 'customers', id: customer.id, data: { otpExpiresAt: new Date(Date.now() - 1000).toISOString() } as any })
+    assert.equal((await verify(code)).status, 400)
+  })
+
+  it('koden og andre hemmeligheter kan ikke leses eller settes gjennom API-et', async () => {
+    await requestCode()
+    for (const path of ['/customers/me', `/customers/${customer.id}`]) {
+      assert.doesNotMatch(JSON.stringify((await t.rest('GET', path, customer.headers)).body), /otp|"hash"|"salt"|resetPassword/)
+    }
+    await t.rest('PATCH', `/customers/${customer.id}`, customer.headers, { otpAttempts: -100 })
+    const doc = await t.payload.findByID({ collection: 'customers', id: customer.id, showHiddenFields: true })
+    assert.equal((doc as any).otpAttempts, 0)
+  })
+})

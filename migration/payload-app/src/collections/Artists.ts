@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
-import { craftId, slugField } from '../fields/common'
+import { craftId, publishingDates, slugField } from '../fields/common'
 import { complexContentBlocks } from '../blocks/complexContent'
 import { versions, readPublished } from '../versioned'
 
@@ -16,6 +16,7 @@ export const Artists: CollectionConfig = {
     { name: 'translateHelper', type: 'ui', admin: { components: { Field: '/components/TranslateButton' } } },
     { name: 'title', type: 'text', required: true, localized: true },
     slugField,
+    ...publishingDates,
     { name: 'artistName', type: 'text' },
     { name: 'artistMeta', type: 'text', admin: { description: 'Label / country' } },
     { name: 'shortTitle', type: 'text', localized: true },

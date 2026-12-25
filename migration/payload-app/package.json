@@ -13,7 +13,9 @@
     "generate:types": "payload generate:types",
     "generate:graphql": "payload generate:graphQLSchema",
     "generate:importmap": "payload generate:importmap",
-    "migrate": "payload migrate"
+    "migrate": "payload migrate",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-force-exit --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {
     "@payloadcms/db-postgres": "3.93.0",

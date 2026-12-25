@@ -1,0 +1,54 @@
+# Access and publishing tests for the Payload app, against a real Postgres, plus the
+# import mapping tests. Needs no secrets and deploys nothing.
+name: payload-tests
+
+on:
+  pull_request:
+    paths:
+      - 'migration/**'
+      - '.github/workflows/payload-tests.yml'
+  push:
+    branches: [main, feat/payload-cloud-deploy]
+    paths:
+      - 'migration/**'
+      - '.github/workflows/payload-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: payload
+          POSTGRES_PASSWORD: payload
+          POSTGRES_DB: payload_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U payload -d payload_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: migration/**/package-lock.json
+      - name: Import scripts
+        working-directory: migration
+        run: npm ci && npm test
+      - name: Install Payload app
+        working-directory: migration/payload-app
+        run: npm ci
+      - name: Typecheck
+        working-directory: migration/payload-app
+        run: npm run typecheck
+      - name: Access and publishing tests
+        working-directory: migration/payload-app
+        env:
+          TEST_DATABASE_URI: postgres://payload:payload@localhost:5432/payload_test
+        run: npm test

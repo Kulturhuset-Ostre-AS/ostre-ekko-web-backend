@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { craftId, slugField } from '../fields/common'
+import { craftId, publishingDates, slugField } from '../fields/common'
 import { versions, readPublished } from '../versioned'
 
 // Craft `performance` structure section. Referenced by events.performances and
@@ -14,6 +14,7 @@ export const Performance: CollectionConfig = {
     { name: 'title', type: 'text', required: true, localized: true },
     { name: 'fullTitle', type: 'text', localized: true, admin: { description: 'Full title (frontend uses this for display)' } },
     slugField,
+    ...publishingDates,
     { name: 'date', type: 'date' },
     { name: 'time', type: 'text', admin: { description: 'Start time (HH:mm)' } },
     { name: 'timeEnd', type: 'text', admin: { description: 'End time (HH:mm)' } },

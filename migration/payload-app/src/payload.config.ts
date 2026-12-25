@@ -29,6 +29,7 @@ import { walletEndpoints } from './commerce/wallet'
 import { cardEndpoints } from './commerce/cards'
 import { translateEndpoints } from './commerce/translate'
 import { otpEndpoints } from './commerce/auth-otp'
+import { editorsOnlyByDefault, restrictInternalCollections } from './access'
 import { changeLog } from './logs/changeLog'
 import { SignInLog } from './logs/signInLog'
 import { helpLinks } from './help/plugin'
@@ -64,7 +65,7 @@ const gcsPlugins = [
   }),
 ]
 
-export default buildConfig({
+const config = buildConfig({
   serverURL: process.env.PAYLOAD_PUBLIC_SERVER_URL || 'http://localhost:3000',
   secret: process.env.PAYLOAD_SECRET || 'dev-secret-change-me',
   admin: {
@@ -164,7 +165,8 @@ export default buildConfig({
   // changeLog: endringslogg + kroker på alle samlinger/globaler (src/logs/changeLog.ts).
   // helpLinks: hjelpelenke over hver liste og i hvert dokument (src/help/plugin.ts),
   // etter changeLog så loggene også får sin.
-  plugins: [...gcsPlugins, changeLog, helpLinks],
+  // editorsOnlyByDefault: stenger alt som ikke har egne tilgangsregler (src/access.ts) — sist.
+  plugins: [...gcsPlugins, changeLog, helpLinks, editorsOnlyByDefault],
 
   // CORS/CSRF so the local React Router frontend (5173/8788) can call the API.
   cors: (process.env.PAYLOAD_CORS || 'http://localhost:5173,http://localhost:8788').split(','),
@@ -172,3 +174,5 @@ export default buildConfig({
 
   sharp: (await import('sharp')).default,
 })
+
+export default config.then(restrictInternalCollections)
