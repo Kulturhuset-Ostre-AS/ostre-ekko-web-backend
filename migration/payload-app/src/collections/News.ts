@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
-import { craftId, slugField } from '../fields/common'
+import { craftId, publishingDates, slugField } from '../fields/common'
 import { complexContentBlocks } from '../blocks/complexContent'
 import { previewFor } from '../preview'
 import { versions, readPublished } from '../versioned'
@@ -21,7 +21,7 @@ export const News: CollectionConfig = {
     { name: 'translateHelper', type: 'ui', admin: { components: { Field: '/components/TranslateButton' } } },
     { name: 'title', type: 'text', required: true, localized: true },
     slugField,
-    { name: 'postDate', type: 'date' },
+    ...publishingDates,
     { name: 'newsPhoto', type: 'upload', relationTo: 'media' },
     { name: 'pagePhoto', type: 'upload', relationTo: 'media' },
     { name: 'intro', type: 'richText', editor: lexicalEditor(), localized: true },

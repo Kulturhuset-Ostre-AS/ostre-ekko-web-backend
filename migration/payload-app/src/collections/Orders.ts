@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { isEditor } from '../access'
 
 // Commerce orders. Generic by design (type discriminates) so phase 2 (tickets)
 // reuses the same collection. Created by the checkout endpoints via the local
@@ -11,10 +12,10 @@ export const Orders: CollectionConfig = {
     defaultColumns: ['providerRef', 'type', 'status', 'amountOre', 'buyerEmail', 'createdAt'],
   },
   access: {
-    read: ({ req }) => Boolean(req.user),
-    create: ({ req }) => Boolean(req.user),
-    update: ({ req }) => Boolean(req.user),
-    delete: ({ req }) => Boolean(req.user),
+    read: isEditor,
+    create: isEditor,
+    update: isEditor,
+    delete: isEditor,
   },
   timestamps: true,
   fields: [

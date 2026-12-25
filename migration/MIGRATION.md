@@ -95,7 +95,10 @@ newest version): standalone drafts (never published) become draft-only docs;
 saved drafts of published entries are layered on top via `draft=true` (newest per
 entry). Craft *provisional* drafts (per-user autosave buffers) are skipped.
 Throughout all passes, Craft's `enabled` flag maps to `_status`
-(`published`/`draft`), so Craft-disabled entries import as drafts.
+(`published`/`draft`), so Craft-disabled entries import as drafts. Craft's post and
+expiry dates come along (`postDate`/`expiryDate`), so pending and expired entries stay
+hidden in Payload too. Docs imported before 2026-12-25 lack these dates until they are
+imported again: run a full import, or `--sync --since='2000-01-01 00:00:00'`.
 
 ### 5b. Import navigation (pass 4) — AVVIKLET, sperret
 

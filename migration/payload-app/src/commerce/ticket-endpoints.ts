@@ -1,5 +1,6 @@
-import type { Endpoint, PayloadRequest } from 'payload'
+import type { Endpoint, PayloadRequest, Where } from 'payload'
 import { addDataAndFileToRequest, headersWithCors } from 'payload'
+import { publicNow } from '../versioned'
 import { getProvider } from './provider'
 import { remainingFor } from './fulfil'
 import { verifyQrPayload, qrUrlFor, normalizeQrScan } from './qr'
@@ -19,12 +20,13 @@ const json = (req: PayloadRequest, status: number, body: unknown) =>
 const isCustomer = (req: PayloadRequest) => Boolean(req.user && req.user.collection === 'customers')
 const isAdmin = (req: PayloadRequest) => Boolean(req.user && req.user.collection === 'users')
 
-async function findEvent(req: PayloadRequest, ref: string) {
+/** Arrangementet for en id eller slug, bare hvis det er synlig for publikum nå:
+ * local API går utenom tilgangsreglene, så kladder må filtreres bort her. */
+async function findPublicEvent(req: PayloadRequest, ref: string) {
   const byId = Number(ref)
-  if (Number.isFinite(byId) && String(byId) === ref) {
-    return req.payload.findByID({ collection: 'events', id: byId, depth: 0, fallbackLocale: 'en' }).catch(() => null)
-  }
-  const r = await req.payload.find({ collection: 'events', where: { slug: { equals: ref } }, limit: 1, depth: 0, fallbackLocale: 'en' })
+  const match: Where = Number.isSafeInteger(byId) && String(byId) === ref ? { id: { equals: byId } } : { slug: { equals: ref } }
+  // fallbackLocale en: billettnavn skrevet kun i EN-visning skal ikke bli null i snapshotet (jf. ordre 6).
+  const r = await req.payload.find({ collection: 'events', where: { and: [match, publicNow()] }, limit: 1, depth: 0, fallbackLocale: 'en' })
   return r.docs[0] || null
 }
 
@@ -34,7 +36,7 @@ const availability: Endpoint = {
   handler: async (req) => {
     const ref = new URL(req.url || '', 'http://x').searchParams.get('event')
     if (!ref) return json(req, 400, { error: 'event param required' })
-    const event = await findEvent(req, ref)
+    const event = await findPublicEvent(req, ref)
     if (!event) return json(req, 404, { error: 'event not found' })
     // TicketCo-lenke OVERSTYRER internt billettsystem (glidende overgang):
     // eksterne arrangementer eksponerer ingen interne billettyper.
@@ -71,8 +73,7 @@ const checkout: Endpoint = {
     const items = Array.isArray(d.items) ? d.items.filter((i) => i && i.typeId && Number(i.quantity) > 0) : []
     if (!d.eventId || items.length === 0) return json(req, 400, { error: 'eventId og items kreves' })
 
-    // fallbackLocale en: billettnavn skrevet kun i EN-visning skal ikke bli null i snapshotet (jf. ordre 6).
-    const event = await req.payload.findByID({ collection: 'events', id: d.eventId, depth: 0, fallbackLocale: 'en' }).catch(() => null)
+    const event = await findPublicEvent(req, String(d.eventId))
     if (!event) return json(req, 404, { error: 'event not found' })
     // TicketCo-lenken overstyrer internt salg — håndheves server-side.
     if (event.ticketLink) return json(req, 409, { error: 'Arrangementet selges via ekstern billettleverandør' })

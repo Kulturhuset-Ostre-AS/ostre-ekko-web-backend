@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { isEditor } from '../access'
 import { nextMemberId } from '../commerce/fulfil'
 
 // Membership register (GDPR: personal data — admin-only API access; no public
@@ -15,10 +16,10 @@ export const Members: CollectionConfig = {
       'Aktiv = gyldig-til-dato frem i tid. Dørsalg: opprett medlem her manuelt (kilde: door). CSV-eksport: /api/commerce/members/export.csv (innlogget).',
   },
   access: {
-    read: ({ req }) => Boolean(req.user),
-    create: ({ req }) => Boolean(req.user),
-    update: ({ req }) => Boolean(req.user),
-    delete: ({ req }) => Boolean(req.user),
+    read: isEditor,
+    create: isEditor,
+    update: isEditor,
+    delete: isEditor,
   },
   timestamps: true,
   hooks: {

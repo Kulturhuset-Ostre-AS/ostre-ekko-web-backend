@@ -90,7 +90,7 @@ function entriesQuery(sectionHandle, siteId, fieldCols) {
   const base = [
     `'id', e.id`, `'uid', e.uid`, `'typeId', e.typeId`, `'typeHandle', et.handle`,
     `'sectionHandle', s.handle`, `'title', c.title`, `'slug', es.slug`, `'uri', es.uri`,
-    `'enabled', el.enabled`, `'postDate', e.postDate`, `'dateUpdated', el.dateUpdated`,
+    `'enabled', el.enabled`, `'postDate', e.postDate`, `'expiryDate', e.expiryDate`, `'dateUpdated', el.dateUpdated`,
     `'lft', st.lft`, `'rgt', st.rgt`, `'level', st.level`, `'parentId',
       (SELECT a.elementId FROM craft_structureelements a
         WHERE a.structureId = st.structureId
@@ -122,7 +122,7 @@ function draftsQuery(sectionHandle, siteId, fieldCols) {
   const base = [
     `'id', e.id`, `'uid', e.uid`, `'typeId', e.typeId`, `'typeHandle', et.handle`,
     `'sectionHandle', s.handle`, `'title', c.title`, `'slug', es.slug`, `'uri', es.uri`,
-    `'enabled', el.enabled`, `'postDate', e.postDate`,
+    `'enabled', el.enabled`, `'postDate', e.postDate`, `'expiryDate', e.expiryDate`,
     `'draftId', el.draftId`, `'draftOf', d.sourceId`, `'draftName', d.name`,
     `'provisional', d.provisional`, `'dateUpdated', el.dateUpdated`,
   ]

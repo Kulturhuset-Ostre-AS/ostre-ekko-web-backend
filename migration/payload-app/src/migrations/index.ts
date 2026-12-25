@@ -14,6 +14,7 @@ import * as migration_20261118_020000_users_api_key from './20261118_020000_user
 import * as migration_20261118_030000_media_object_key from './20261118_030000_media_object_key';
 import * as migration_20261118_040000_editor_mfa from './20261118_040000_editor_mfa';
 import * as migration_20261207_230000_admin_logs from './20261207_230000_admin_logs';
+import * as migration_20261225_170000_publishing_dates from './20261225_170000_publishing_dates';
 
 export const migrations = [
   {
@@ -95,5 +96,10 @@ export const migrations = [
     up: migration_20261207_230000_admin_logs.up,
     down: migration_20261207_230000_admin_logs.down,
     name: '20261207_230000_admin_logs'
+  },
+  {
+    up: migration_20261225_170000_publishing_dates.up,
+    down: migration_20261225_170000_publishing_dates.down,
+    name: '20261225_170000_publishing_dates'
   },
 ];

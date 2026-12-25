@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Craft 3 -> Payload migration scripts (SQL export/import).",
+  "scripts": {
+    "test": "node --test scripts/*.test.mjs"
+  },
   "dependencies": {
     "node-html-parser": "^6.1.13"
   }

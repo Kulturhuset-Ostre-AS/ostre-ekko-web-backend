@@ -72,15 +72,23 @@ async function main() {
   const mediaGot = (await api('/media?limit=0&depth=0')).totalDocs
   console.log(`${'media'.padEnd(14)} ${String(assetWant).padStart(6)} ${String(mediaGot).padStart(8)}`)
 
-  // drafts / status: public (unauthenticated) reads must only see published docs.
+  // drafts / status: public (unauthenticated) reads must only see what is public now.
+  // Same rule as publicNow() in payload-app/src/versioned.ts: published, past the
+  // post date, not expired.
   console.log('\n-- drafts & access control --')
+  const now = encodeURIComponent(new Date().toISOString())
+  const publicNow = [
+    'where[and][0][_status][equals]=published',
+    'where[and][1][or][0][postDate][exists]=false', `where[and][1][or][1][postDate][less_than_equal]=${now}`,
+    'where[and][2][or][0][expiryDate][exists]=false', `where[and][2][or][1][expiryDate][greater_than]=${now}`,
+  ].join('&')
   for (const col of ['events', 'news', 'arena', 'artists', 'performance']) {
     const total = (await api(`/${col}?limit=0&depth=0`)).totalDocs
-    const published = (await api(`/${col}?limit=0&depth=0&where%5B_status%5D%5Bequals%5D=published`)).totalDocs
+    const published = (await api(`/${col}?limit=0&depth=0&${publicNow}`)).totalDocs
     const publicCount = (await fetch(`${BASE}/${col}?limit=0&depth=0`).then((r) => r.json())).totalDocs
     const flag = publicCount === published ? '✓' : '✗ DRAFT LEAK'
     if (flag !== '✓') warn++
-    console.log(`  ${col.padEnd(12)} total ${String(total).padStart(4)}  published ${String(published).padStart(4)}  drafts ${String(total - published).padStart(3)}  public sees ${String(publicCount).padStart(4)}  ${flag}`)
+    console.log(`  ${col.padEnd(12)} total ${String(total).padStart(4)}  public ${String(published).padStart(4)}  hidden ${String(total - published).padStart(3)}  public sees ${String(publicCount).padStart(4)}  ${flag}`)
   }
 
   // media actually serves?

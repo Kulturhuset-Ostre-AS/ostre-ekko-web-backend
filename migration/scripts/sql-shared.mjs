@@ -5,6 +5,8 @@
 import { htmlToLexical, htmlToPlain } from './html-to-lexical.mjs'
 
 export const bool = (v) => v === '1' || v === 1 || v === true
+// Craft stores entry dates as 'YYYY-MM-DD HH:MM:SS' in UTC, without a zone.
+export const craftUtc = (v) => (v ? new Date(`${String(v).slice(0, 19).replace(' ', 'T')}Z`).toISOString() : null)
 export const num = (v) => (v == null || v === '' ? undefined : Number(v))
 
 // ---- incremental sync ------------------------------------------------------------
@@ -27,7 +29,13 @@ export const TOUCHED_FILE = 'sync-touched.json'
 // so scalarData reads clean handles like `venue`/`room`/`contact` regardless of the
 // install's field-layout UID suffixes.
 export function scalarData(collection, row) {
-  const d = { craftId: Number(row.id), title: row.title || '(untitled)', slug: row.slug || `craft-${row.id}` }
+  const d = {
+    craftId: Number(row.id), title: row.title || '(untitled)', slug: row.slug || `craft-${row.id}`,
+    // Craft hides entries before the post date and after the expiry date; Payload
+    // does the same (publicNow in src/versioned.ts). null, not undefined, so a date
+    // removed in Craft is cleared on re-import.
+    postDate: craftUtc(row.postDate), expiryDate: craftUtc(row.expiryDate),
+  }
   const rt = (v) => htmlToLexical(v)
   switch (collection) {
     case 'events':
@@ -51,7 +59,7 @@ export function scalarData(collection, row) {
       })
       break
     case 'news':
-      Object.assign(d, { postDate: row.postDate || row.date || undefined, intro: rt(row.newsIntro || row.intro),
+      Object.assign(d, { postDate: craftUtc(row.postDate || row.date), intro: rt(row.newsIntro || row.intro),
         newsContent: rt(row.newsContent), newsMediaPosition: row.newsMediaPosition || undefined })
       break
     case 'artists':
@@ -74,7 +82,8 @@ export function scalarData(collection, row) {
 }
 
 // Payload `_status` for a Craft element: Craft's global `enabled` flag maps to
-// published/draft (disabled entries were hidden on the Craft site).
+// published/draft (disabled entries were hidden on the Craft site). Pending and
+// expired entries are «published» too: their dates (scalarData) keep them hidden.
 export const statusOf = (row) => (bool(row.enabled) ? 'published' : 'draft')
 
 // Craft relation field -> Payload field name on the doc (per collection). Assets vs

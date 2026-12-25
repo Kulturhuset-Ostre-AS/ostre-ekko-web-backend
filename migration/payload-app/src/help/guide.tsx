@@ -95,7 +95,8 @@ export const CHAPTERS: Chapter[] = [
             <strong>Save draft:</strong> Lagrer utkastet uten å publisere.
           </li>
           <li>
-            <strong>Publish changes:</strong> Gjør endringene synlige på ekko.no.
+            <strong>Publish changes:</strong> Gjør endringene synlige på ekko.no. Er «Publiseringsdato» satt fram i tid, vises de først da. Etter
+            «Utløpsdato» skjules siden igjen.
           </li>
           <li>
             <strong>Unpublish:</strong> (i menyen ved siden av knappene) tar saken ned fra nettsiden, men beholder den i admin.

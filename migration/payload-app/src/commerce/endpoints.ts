@@ -1,5 +1,6 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 import { addDataAndFileToRequest, headersWithCors } from 'payload'
+import { isEditorRequest } from '../access'
 import { seasonOnSale } from './seasons'
 import { getProvider } from './provider'
 import { completePayment } from './fulfil'
@@ -9,7 +10,7 @@ import { completePayment } from './fulfil'
 //   GET  /api/commerce/mock-pay             – mock hosted payment page (until Vipps)
 //   POST /api/commerce/mock-pay/complete    – mock provider "webhook" (approve/cancel)
 //   GET  /api/commerce/orders/:id/status    – order status polling for the takk page
-//   GET  /api/commerce/members/export.csv   – member register CSV (logged-in only)
+//   GET  /api/commerce/members/export.csv   – member register CSV (editors only)
 
 const FRONTEND = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '')
 
@@ -143,7 +144,7 @@ const membersCsv: Endpoint = {
   path: '/commerce/members/export.csv',
   method: 'get',
   handler: async (req) => {
-    if (!req.user) return json(req, 403, { error: 'innlogging kreves' })
+    if (!isEditorRequest(req)) return json(req, 403, { error: 'krever admin-innlogging' })
     const { docs } = await req.payload.find({ collection: 'members', limit: 10000, depth: 0, sort: 'memberId' })
     const cols = ['memberId', 'name', 'email', 'address', 'postalCode', 'city', 'birthYear', 'membershipType', 'validUntil', 'cardPickedUp', 'source', 'createdAt'] as const
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
