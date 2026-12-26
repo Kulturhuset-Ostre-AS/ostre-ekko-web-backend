@@ -272,6 +272,9 @@ describe('kontroll i døren', () => {
 })
 
 describe('medlemskap', () => {
+  // Som om kunden har stadfestet adressen med engangskode (se customer-login.test.ts)
+  const verifyEmail = (id: number, verifiedEmail: string) => t.payload.update({ collection: 'customers', id, data: { verifiedEmail } })
+
   const sales = (salesOpen: boolean) =>
     t.payload.updateGlobal({ slug: 'membership-config', data: { salesOpen, priceOrdinary: 300, priceStudent: 200 } as any })
   const join = (data: object) => t.rest('POST', '/commerce/membership/checkout', {}, { name: 'Kari', email: 'kari@example.com', membershipType: 'ordinary', ...data })
@@ -305,6 +308,7 @@ describe('medlemskap', () => {
       data: { name: 'Ola', email: `ola${n}@example.com`, membershipType: 'student', source: 'door', validUntil: '2020-01-01' },
     })
     const buyer = await t.signUp(`medlem${n}@example.com`)
+    await verifyEmail(buyer.id, `medlem${n}@example.com`)
     const { body } = await t.rest('POST', '/commerce/membership/checkout', {}, { name: 'Liv', email: ` Medlem${n}@Example.com `, membershipType: 'ordinary' })
     await pay(body.orderId)
     const untouched = await t.payload.findByID({ collection: 'members', id: other.id, depth: 0 })
@@ -344,7 +348,9 @@ describe('medlemskap', () => {
       data: { name: 'Eva', email: `eva${n}@example.com`, membershipType: 'ordinary', source: 'door', validUntil: '2020-01-01' },
     })
     const eva = await t.signUp(`eva${n}@example.com`)
+    await verifyEmail(eva.id, `eva${n}@example.com`)
     const stranger = await t.signUp(`ukjent${n}@example.com`)
+    await verifyEmail(stranger.id, `ukjent${n}@example.com`)
     assert.equal(await mine(stranger.headers), null)
     for (let i = 0; i < 2; i++) { // først funnet på e-post, så på koblingen til kontoen
       const found = await mine(eva.headers)
@@ -374,6 +380,25 @@ describe('medlemskap', () => {
     assert.equal(member.active, true)
     await pay((await join({ email: 'KARI@example.com' })).body.orderId)
     assert.deepEqual((await members()).map((m) => m.memberId), [member.memberId])
+  })
+
+  it('å fornye en annens medlemskap gir ikke tilgang til det', async () => {
+    await sales(true)
+    const member = await t.payload.create({
+      collection: 'members',
+      data: { name: 'Ola', email: 'ola@example.com', membershipType: 'ordinary', source: 'door', validUntil: '2020-01-01' },
+    })
+    const buyAs = async (email: string) => {
+      const { body } = await t.rest('POST', '/commerce/membership/checkout', t.customer, { name: 'Ola', email, membershipType: 'ordinary' })
+      await pay(body.orderId)
+      return (await t.payload.find({ collection: 'members', where: { email: { equals: email } }, depth: 0 })).docs[0] as any
+    }
+    const renewed = await buyAs('ola@example.com')
+    assert.equal(renewed.id, member.id)
+    assert.equal(renewed.active, true)
+    assert.equal(renewed.customer ?? null, null)
+    // Et nytt medlem kobles til kontoen som kjøpte det
+    assert.equal((await buyAs('ny-medlem@example.com')).customer, t.customerId)
   })
 
   it('medlemskortet viser navnet som tekst, ikke HTML', async () => {

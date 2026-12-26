@@ -135,3 +135,96 @@ describe('glemt passord med engangskode', () => {
     assert.equal((doc as any).otpAttempts, 0)
   })
 })
+
+describe('grenser for engangskoder', () => {
+  const limits = (data: object) => t.payload.update({ collection: 'customers', id: customer.id, data: data as any })
+  const waited = () => limits({ otpSentAt: new Date(Date.now() - 61_000).toISOString() })
+
+  it('sender ikke ny kode før det har gått et minutt, og den første virker fortsatt', async () => {
+    const { code } = await requestCode()
+    assert.equal((await requestCode()).res.status, 200) // svaret avslører ikke grensen
+    assert.equal(t.mails.length, 1)
+    assert.equal((await verify(code)).status, 200)
+  })
+
+  it('sender høyst ti koder i døgnet', async () => {
+    for (let i = 0; i < 12; i++) {
+      await requestCode()
+      await waited()
+    }
+    assert.equal(t.mails.length, 10)
+    await limits({ otpDayStart: new Date(Date.now() - 25 * 3_600_000).toISOString() })
+    await requestCode()
+    assert.equal(t.mails.length, 11)
+  })
+
+  it('samtidige forespørsler slipper ikke forbi grensene', async () => {
+    await Promise.all(Array.from({ length: 5 }, () => requestCode()))
+    assert.equal(t.mails.length, 1)
+    const code = /^\d{6}/.exec(t.mails[0].subject)![0]
+    const guesses = await Promise.all(Array.from({ length: 12 }, () => verify(wrong(code))))
+    assert.equal(guesses.filter((g) => g.status === 400).length, 5)
+    assert.equal(guesses.filter((g) => g.status === 429).length, 7)
+  })
+})
+
+describe('stadfesting av e-post', () => {
+  const request = () => t.rest('POST', '/commerce/auth/email/request', customer.headers, {})
+  const confirm = (code: string) => t.rest('POST', '/commerce/auth/email/verify', customer.headers, { code })
+  const code = () => /^\d{6}/.exec(t.mails.at(-1)?.subject ?? '')?.[0] ?? ''
+  const membership = async () => (await t.rest('GET', '/commerce/my/membership', customer.headers)).body
+  const addMember = (of = email) => t.payload.create({
+    collection: 'members',
+    data: { name: 'Medlem', email: of, membershipType: 'ordinary', source: 'door', validUntil: '2100-01-01' },
+  })
+
+  it('medlemskapet vises først når e-posten er stadfestet', async () => {
+    const { memberId } = await addMember()
+    assert.deepEqual(await membership(), { member: null, verifyEmail: true })
+    assert.equal((await request()).status, 200)
+    assert.equal(t.mails[0].to, email)
+    assert.equal((await confirm(wrong(code()))).status, 400)
+    assert.deepEqual(await membership(), { member: null, verifyEmail: true })
+    assert.equal((await confirm(code())).status, 200)
+    assert.equal((await membership()).member.memberId, memberId)
+    assert.deepEqual((await request()).body, { verified: true })
+  })
+
+  it('nytt passord med engangskode stadfester også e-posten', async () => {
+    await addMember()
+    await verify((await requestCode()).code)
+    const { body } = await login(NEW)
+    const res = await t.rest('GET', '/commerce/my/membership', { Authorization: `JWT ${body.token}` })
+    assert.ok(res.body.member)
+  })
+
+  it('gjelder ikke lenger når kunden bytter til en annens adresse', async () => {
+    const victim = `medlem${n}@example.com`
+    await addMember(victim)
+    await request()
+    await confirm(code())
+    assert.equal((await t.rest('PATCH', `/customers/${customer.id}`, customer.headers, { email: victim })).status, 200)
+    assert.deepEqual(await membership(), { member: null, verifyEmail: true })
+  })
+
+  it('en kode sendt til én adresse stadfester ikke en annen', async () => {
+    await request()
+    await t.rest('PATCH', `/customers/${customer.id}`, customer.headers, { email: `medlem${n}@example.com` })
+    assert.equal((await confirm(code())).status, 400)
+  })
+
+  it('en stadfestingskode kan ikke brukes til å bytte passord', async () => {
+    await request()
+    assert.equal((await verify(code())).status, 400)
+    assert.equal((await login()).status, 200)
+  })
+
+  it('kan ikke settes av kunden selv, heller ikke ved registrering', async () => {
+    await t.rest('PATCH', `/customers/${customer.id}`, customer.headers, { verifiedEmail: email })
+    assert.equal((await membership()).verifyEmail, true)
+    const other = `ny${n}@example.com`
+    await t.rest('POST', '/customers', {}, { email: other, password: PASSWORD, verifiedEmail: other })
+    const { docs } = await t.payload.find({ collection: 'customers', where: { email: { equals: other } }, showHiddenFields: true })
+    assert.equal((docs[0] as any).verifiedEmail ?? null, null)
+  })
+})

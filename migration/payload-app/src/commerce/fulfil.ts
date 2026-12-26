@@ -2,6 +2,7 @@ import type { Payload, RequiredDataFromCollectionSlug } from 'payload'
 import { seasonFromKey } from './seasons'
 import { sendReceipt, sendTickets } from './email'
 import { newTicketCode } from './qr'
+import { hasVerifiedEmail } from './auth-otp'
 
 // Fulfilment: what happens when a payment completes. Shared by the mock
 // provider today and the real Vipps webhook later — both call completePayment,
@@ -81,12 +82,12 @@ export async function completePayment(
     consentNewsletter: Boolean(order.consentNewsletter),
   }
 
-  // Eksplisitt konto-kobling: fra ordren (innlogget kjøp) eller e-post-match.
+  // Eksplisitt konto-kobling: kontoen som har stadfestet medlemmets e-post. En innlogget
+  // kjøper kobles ellers bare til et NYTT medlem, så ingen får tilgang til et annet
+  // medlem ved å fornye det med en annens adresse.
   const orderCustomer = typeof order.customer === 'object' ? order.customer?.id : order.customer
-  const matched = orderCustomer
-    ? null
-    : (await payload.find({ collection: 'customers', where: { email: { equals: email } }, limit: 1, depth: 0 })).docs[0]
-  const customerId = orderCustomer || matched?.id
+  const owner = (await payload.find({ collection: 'customers', where: { email: { equals: email } }, limit: 1, depth: 0, showHiddenFields: true })).docs[0]
+  const customerId = hasVerifiedEmail(owner as any) ? owner.id : existing.docs[0] ? null : orderCustomer
   if (customerId) (memberData as Record<string, unknown>).customer = customerId
 
   const member = existing.docs[0]

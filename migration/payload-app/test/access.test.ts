@@ -42,6 +42,8 @@ const ENDPOINTS: Record<string, 'public' | 'customer' | 'editor'> = {
   'get /commerce/tickets/:code/gpay': 'customer',
   'post /commerce/auth/otp/request': 'public',
   'post /commerce/auth/otp/verify': 'public',
+  'post /commerce/auth/email/request': 'customer',
+  'post /commerce/auth/email/verify': 'customer',
 }
 
 let t: Awaited<ReturnType<typeof startPayload>>
