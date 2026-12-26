@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, it } from 'node:test'
+import { qrPayloadFor } from '../src/commerce/qr'
 import { create, startPayload } from './helpers'
 
 /** Kjøp av billetter og medlemskap, og kontroll i døren. */
@@ -105,6 +106,68 @@ describe('billettkjøp', () => {
   })
 })
 
+it('teller bare gyldige billetter av samme type som solgt', async () => {
+  const [ordinary, other] = [{ ...TYPES[0], quantity: 1 }, { ...TYPES[0], name: 'Student', quantity: 1 }]
+  event = await t.payload.update({ collection: 'events', id: event.id, data: { ticketTypes: [ordinary, other] } })
+  const { tickets: [ticket] } = await bought()
+  assert.equal((await buy([{ typeId: type(0), quantity: 1 }])).status, 409)
+  assert.equal((await buy([{ typeId: type(1), quantity: 1 }])).status, 200)
+  await t.payload.update({ collection: 'tickets', id: ticket.id, data: { status: 'refunded' } })
+  assert.equal((await buy([{ typeId: type(0), quantity: 1 }])).status, 200)
+})
+
+describe('betaling', () => {
+  it('kan ikke avbrytes etter at den er fullført', async () => {
+    const { orderId } = await bought()
+    await pay(orderId, 'cancel')
+    assert.equal((await order(orderId)).status, 'paid')
+  })
+
+  it('testbetalingen er stengt når Vipps er slått på', async () => {
+    const { orderId } = (await buy([{ typeId: type(), quantity: 1 }])).body
+    process.env.PAYMENT_PROVIDER = 'vipps'
+    try {
+      assert.equal((await pay(orderId)).status, 403)
+      assert.notEqual((await buy([{ typeId: type(), quantity: 1 }])).status, 200)
+    } finally {
+      delete process.env.PAYMENT_PROVIDER
+    }
+    assert.equal((await order(orderId)).status, 'pending')
+  })
+
+  it('melder fra når den ikke går gjennom', async () => {
+    const { orderId } = (await buy([{ typeId: type(), quantity: 1 }])).body
+    assert.equal((await pay(orderId, 'cancel')).status, 302)
+    assert.equal((await pay(orderId)).status, 400)
+  })
+
+  it('gir fortløpende kvitteringsnummer, bare til betalte ordrer', async () => {
+    const unpaid = (await buy([{ typeId: type(), quantity: 1 }])).body.orderId
+    const first = await order((await bought()).orderId)
+    const second = await order((await bought()).orderId)
+    assert.equal((await order(unpaid)).receiptNumber, null)
+    assert.ok(first.receiptNumber >= 1000)
+    assert.equal(second.receiptNumber, first.receiptNumber + 1)
+  })
+
+  it('knytter billetten til kunden, arrangementet og prisen', async () => {
+    const { orderId, tickets: [ticket] } = await bought()
+    assert.deepEqual(
+      [ticket.customer.id, ticket.event.id, ticket.typeId, ticket.priceOre, ticket.order.id],
+      [t.customerId, event.id, type(), 10_000, orderId],
+    )
+  })
+})
+
+it('viser hva som er til salgs, og når det er utsolgt', async () => {
+  const types = async () => (await t.rest('GET', `/commerce/tickets/availability?event=${event.slug}`)).body.types
+  assert.deepEqual(await types(), [{ typeId: type(), name: 'Ordinær', priceKr: 100, remaining: 3, soldOut: false }])
+  await bought(3)
+  assert.deepEqual(await types(), [{ typeId: type(), name: 'Ordinær', priceKr: 100, remaining: 0, soldOut: true }])
+  await t.payload.update({ collection: 'events', id: event.id, data: { ticketLink: 'https://ticketco.example.com/1' } })
+  assert.deepEqual(await types(), [])
+})
+
 describe('kundens billetter', () => {
   it('vises bare for eieren', async () => {
     const { tickets: [ticket] } = await bought()
@@ -114,6 +177,29 @@ describe('kundens billetter', () => {
     assert.deepEqual(await codes(other.headers), [])
     assert.deepEqual((await t.rest('GET', '/tickets', other.headers)).body.docs, [])
     assert.equal((await t.rest('GET', `/tickets/${ticket.id}`, other.headers)).status, 404)
+  })
+
+  it('sendes på nytt bare til eieren, og bare de gyldige', async () => {
+    const owner = await t.signUp(`eier${n}@example.com`)
+    const stranger = await t.signUp(`fremmed${n}@example.com`)
+    const { orderId } = (await buy([{ typeId: type(), quantity: 2 }], owner.headers as any)).body
+    await pay(orderId)
+    const [used, valid] = await tickets(orderId)
+    await t.payload.update({ collection: 'tickets', id: used.id, data: { status: 'used' } })
+    t.mails.length = 0
+    assert.equal((await t.rest('POST', '/commerce/my/tickets/email', stranger.headers)).status, 404)
+    assert.equal((await t.rest('POST', '/commerce/my/tickets/email', t.editor)).status, 401)
+    assert.equal(t.mails.length, 0)
+    assert.equal((await t.rest('POST', '/commerce/my/tickets/email', owner.headers)).status, 200)
+    assert.deepEqual(t.mails.map((m) => m.to), [`eier${n}@example.com`])
+    assert.ok(t.mails[0].html!.includes(valid.ticketCode))
+    assert.ok(!t.mails[0].html!.includes(used.ticketCode))
+  })
+
+  it('QR-bildet lages bare for koder vi har signert', async () => {
+    const { tickets: [ticket] } = await bought()
+    assert.equal((await t.rest('GET', `/commerce/tickets/qr/${ticket.qrPayload}.png`)).status, 200)
+    assert.equal((await t.rest('GET', `/commerce/tickets/qr/${ticket.ticketCode}.feil.png`)).status, 404)
   })
 
   it('ordrestatus uten innlogging viser bare statusen', async () => {
@@ -131,6 +217,40 @@ describe('kontroll i døren', () => {
     assert.equal((await scan('POST', ticket.qrPayload)).body.valid, true)
     const again = (await scan('POST', ticket.qrPayload)).body
     assert.deepEqual([again.valid, again.alreadyUsed], [false, true])
+  })
+
+  it('slår opp akkurat den billetten som blir skannet', async () => {
+    const { tickets: [first, second] } = await bought(2)
+    assert.equal((await scan('POST', second.qrPayload)).body.code, second.ticketCode)
+    const statuses = await Promise.all([first, second].map(async ({ id }) => (await t.payload.findByID({ collection: 'tickets', id })).status))
+    assert.deepEqual(statuses, ['valid', 'used'])
+    for (const [ticket, status] of [[first, 'valid'], [second, 'used']]) {
+      const { body } = await t.rest('GET', `/commerce/tickets/status/${ticket.qrPayload}`)
+      assert.deepEqual([body.code, body.status], [ticket.ticketCode, status])
+    }
+  })
+
+  it('avviser en signert kode som ikke finnes', async () => {
+    const unknown = qrPayloadFor('TKT-finnes-ikke')
+    const { status, body } = await scan('POST', unknown)
+    assert.deepEqual([status, body.valid], [404, false])
+    assert.equal((await t.rest('GET', `/commerce/tickets/status/${unknown}`)).status, 404)
+  })
+
+  it('viser om et medlemskort er gyldig', async () => {
+    const member = (name: string, validUntil: string) =>
+      t.payload.create({ collection: 'members', data: { name, email: `${name}${n}@example.com`, membershipType: 'ordinary', source: 'door', validUntil } })
+    const card = async (memberId: string) => (await scan('GET', qrPayloadFor(`MEM:${memberId}`))).body
+    const active = await member('gyldig', '2100-01-01')
+    const expired = await member('utlopt', '2020-01-01')
+    const a = await card(active.memberId!)
+    const b = await card(expired.memberId!)
+    assert.deepEqual([a.valid, a.status, b.valid, b.status], [true, 'aktivt', false, 'utløpt'])
+    assert.ok(a.event.title.includes(active.memberId))
+    assert.ok(b.event.title.includes(expired.memberId))
+    assert.equal((await card('EKKO-0000-0000')).valid, false)
+    // Medlemsnavnet skal ikke kunne leses av andre enn dørvakten.
+    assert.equal((await t.rest('GET', `/commerce/tickets/status/${qrPayloadFor(`MEM:${active.memberId}`)}`)).status, 404)
   })
 
   it('avviser refunderte og forfalskede billetter', async () => {
@@ -167,8 +287,60 @@ describe('medlemskap', () => {
     for (const bad of [{ email: 'ikke-epost' }, { name: '' }, { membershipType: 'gratis' }]) {
       assert.equal((await join(bad)).status, 400)
     }
-    const { body } = await join({ membershipType: 'student', amountOre: 1 })
-    assert.equal((await order(body.orderId)).amountOre, 20_000)
+    for (const [membershipType, amountOre] of [['student', 20_000], ['ordinary', 30_000]]) {
+      const { body } = await join({ membershipType, amountOre: 1 })
+      assert.equal((await order(body.orderId)).amountOre, amountOre)
+    }
+  })
+
+  it('selges ikke uten pris', async () => {
+    await t.payload.updateGlobal({ slug: 'membership-config', data: { salesOpen: true, priceOrdinary: 0 } as any })
+    assert.equal((await join({})).status, 500)
+  })
+
+  it('fornyer bare kjøperens eget medlemskap og knytter det til kontoen', async () => {
+    await sales(true)
+    const other = await t.payload.create({
+      collection: 'members',
+      data: { name: 'Ola', email: `ola${n}@example.com`, membershipType: 'student', source: 'door', validUntil: '2020-01-01' },
+    })
+    const buyer = await t.signUp(`medlem${n}@example.com`)
+    const { body } = await t.rest('POST', '/commerce/membership/checkout', {}, { name: 'Liv', email: ` Medlem${n}@Example.com `, membershipType: 'ordinary' })
+    await pay(body.orderId)
+    const untouched = await t.payload.findByID({ collection: 'members', id: other.id, depth: 0 })
+    assert.deepEqual([untouched.name, untouched.validUntil], ['Ola', other.validUntil])
+    const member = (await t.payload.find({ collection: 'members', where: { email: { equals: `medlem${n}@example.com` } }, depth: 0 })).docs[0]
+    assert.equal(member.customer, buyer.id)
+    assert.match(member.memberId!, new RegExp(`^EKKO-${new Date().getFullYear()}-\\d{4}$`))
+    assert.equal((await order(body.orderId)).member, member.id)
+  })
+
+  it('kunden ser bare sitt eget medlemskap', async () => {
+    const mine = async (headers: object) => (await t.rest('GET', '/commerce/my/membership', headers as any)).body.member
+    const member = await t.payload.create({
+      collection: 'members',
+      data: { name: 'Eva', email: `eva${n}@example.com`, membershipType: 'ordinary', source: 'door', validUntil: '2020-01-01' },
+    })
+    const eva = await t.signUp(`eva${n}@example.com`)
+    const stranger = await t.signUp(`ukjent${n}@example.com`)
+    assert.equal(await mine(stranger.headers), null)
+    for (let i = 0; i < 2; i++) { // først funnet på e-post, så på koblingen til kontoen
+      const found = await mine(eva.headers)
+      assert.deepEqual([found.memberId, found.active], [member.memberId, false])
+    }
+    assert.equal((await t.payload.findByID({ collection: 'members', id: member.id, depth: 0 })).customer, eva.id)
+    await t.payload.update({ collection: 'members', id: member.id, data: { validUntil: '2100-01-01' } })
+    assert.equal((await mine(eva.headers)).active, true)
+  })
+
+  it('medlemslisten kan lastes ned av redaksjonen', async () => {
+    const member = await t.payload.create({
+      collection: 'members',
+      data: { name: 'Per "Pelle" Hansen', email: `per${n}@example.com`, membershipType: 'ordinary', source: 'door', validUntil: '2100-01-01' },
+    })
+    const lines = (await t.rest('GET', '/commerce/members/export.csv', t.editor)).body.split('\n')
+    assert.match(lines[0], /memberId;name;email;/)
+    assert.ok(lines.some((l: string) => l.startsWith(`"${member.memberId}";"Per ""Pelle"" Hansen";"per${n}@example.com";`)))
   })
 
   it('gjelder først etter betaling, og fornyelse gir ikke et nytt medlem', async () => {

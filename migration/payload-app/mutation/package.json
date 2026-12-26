@@ -1,0 +1,9 @@
+{
+  "name": "ekko-payload-mutation",
+  "private": true,
+  "description": "Stryker for the Payload app. Kept apart so that it does not end up in the production image, which ships all of node_modules.",
+  "devDependencies": {
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/tap-runner": "10.2.0"
+  }
+}

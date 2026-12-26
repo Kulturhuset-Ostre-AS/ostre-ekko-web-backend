@@ -15,7 +15,8 @@
     "generate:importmap": "payload generate:importmap",
     "migrate": "payload migrate",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test --test-force-exit --test-concurrency=1 test/*.test.ts"
+    "test": "tsx --test --test-force-exit --test-concurrency=1 test/*.test.ts",
+    "test:mutation": "mutation/node_modules/.bin/stryker run mutation/stryker.config.json"
   },
   "dependencies": {
     "@payloadcms/db-postgres": "3.93.0",

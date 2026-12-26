@@ -122,6 +122,37 @@ describe('første innlogging', () => {
     assert.equal(t.mails.length, 1)
   })
 
+  it('sender ny kode når det har gått et minutt', async () => {
+    await passwordStep()
+    const later = Date.now() + 61_000
+    mock.method(Date, 'now', () => later)
+    await passwordStep()
+    assert.equal(t.mails.length, 2)
+  })
+
+  it('sperrer etter fem feil koder, også for riktig kode, til det har gått et kvarter', async () => {
+    const { cookies } = await passwordStep()
+    const code = mailedCode()
+    for (let i = 0; i < 5; i++) assert.equal((await post('/email/verify', { code: wrong(code) }, cookies)).status, 401)
+    assert.equal((await post('/email/verify', { code }, cookies)).status, 429)
+    assert.deepEqual(await logged(), [...Array(4).fill('email:wrongCode'), 'email:codeLocked'])
+    const start = Date.now()
+    const status = async (minutes: number) => {
+      mock.method(Date, 'now', () => start + minutes * 60_000)
+      return (await passwordStep()).status
+    }
+    assert.equal(await status(14), 429)
+    assert.equal(await status(16), 200)
+  })
+
+  it('sperren gjelder også når appen settes opp', async () => {
+    const step = await passwordStep()
+    const { cookies } = await post('/email/verify', { code: mailedCode() }, step.cookies)
+    const { secret } = (await post('/totp/setup', {}, cookies)).body
+    for (let i = 0; i < 5; i++) assert.equal((await post('/totp/confirm', { code: wrong(appCode(secret)) }, cookies)).status, 401)
+    assert.equal((await post('/totp/confirm', { code: appCode(secret) }, cookies)).status, 429)
+  })
+
   it('setter ikke opp appen med feil kode', async () => {
     const step = await passwordStep()
     const { cookies } = await post('/email/verify', { code: mailedCode() }, step.cookies)
@@ -176,7 +207,44 @@ describe('app og reservekoder', () => {
   })
 })
 
+it('appen kan fjernes, og da kreves kode på e-post igjen', async () => {
+  const { token } = await enroll()
+  assert.equal((await post('/totp/remove', {}, {}, bearer(token))).status, 200)
+  assert.ok((await logged()).includes('account:appRemoved'))
+  assert.equal((await passwordStep()).body.next, 'email')
+})
+
 describe('mellomtrinnets cookie', () => {
+  it('gjelder bare for sitt eget trinn', async () => {
+    const { backupCodes } = await enroll()
+    const code = (await passwordStep()).cookies
+    await post('/email/verify', { code: '000000' }, code)
+    assert.ok(!(await logged()).includes('email:wrongCode')) // stoppet før koden ble sjekket
+    await update({ mfaTotpSecret: null })
+    const email = await passwordStep()
+    assert.equal(email.body.next, 'email')
+    assert.equal((await post('/code', { code: backupCodes[0] }, email.cookies)).status, 401)
+  })
+
+  it('varer i ti minutter, sendes bare over https og er signert med hemmeligheten vår', async () => {
+    assert.match((await passwordStep()).setCookie[0], /Max-Age=600$/)
+    process.env.PAYLOAD_PUBLIC_SERVER_URL = 'https://admin.example.com'
+    try {
+      assert.match((await passwordStep()).setCookie[0], /; Secure$/)
+    } finally {
+      delete process.env.PAYLOAD_PUBLIC_SERVER_URL
+    }
+    const { cookies } = await passwordStep()
+    const code = mailedCode()
+    process.env.PAYLOAD_SECRET = 'annen'
+    try {
+      assert.equal((await post('/email/verify', { code }, cookies)).status, 401)
+    } finally {
+      process.env.PAYLOAD_SECRET = 'test-secret'
+    }
+    assert.equal((await post('/email/verify', { code }, cookies)).status, 200)
+  })
+
   it('kan ikke forfalskes, mangle eller være utløpt', async () => {
     const { backupCodes } = await enroll()
     const { cookies } = await passwordStep()
@@ -214,14 +282,14 @@ describe('passkey', () => {
       Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }))
     const wrap = (response: object) => ({ id: b64(id), rawId: b64(id), type: 'public-key', clientExtensionResults: {}, response })
     return {
-      register(challenge: string) {
+      register(challenge: string, { verified = true } = {}) {
         const cose = isoCBOR.encode(new Map<number, any>([
           [1, 2], [3, -7], [-1, 1],
           [-2, new Uint8Array(Buffer.from(x!, 'base64url'))], [-3, new Uint8Array(Buffer.from(y!, 'base64url'))],
         ]) as any)
         const credential = Buffer.concat([Buffer.alloc(16), Buffer.from([0, id.length]), id, cose])
         const attestation = isoCBOR.encode(new Map<string, any>([
-          ['fmt', 'none'], ['attStmt', new Map()], ['authData', new Uint8Array(authData(true, credential))],
+          ['fmt', 'none'], ['attStmt', new Map()], ['authData', new Uint8Array(authData(verified, credential))],
         ]) as any)
         return wrap({ clientDataJSON: b64(client('webauthn.create', challenge, ORIGIN)), attestationObject: b64(attestation), transports: ['internal'] })
       },
@@ -250,6 +318,65 @@ describe('passkey', () => {
     const res = await post('/passkey/login/verify', { response: device.sign(body.challenge) }, cookies)
     assert.equal(res.status, 200, JSON.stringify(res.body))
     assert.equal(await whoAmI(res.cookies[SESSION]), user.email)
+  })
+
+  it('kan settes opp ved første innlogging i stedet for app', async () => {
+    const step = await passwordStep()
+    const enrolling = (await post('/email/verify', { code: mailedCode() }, step.cookies)).cookies
+    const options = await post('/passkey/register/options', {}, enrolling)
+    const res = await post('/passkey/register/verify', { response: authenticator().register(options.body.challenge) }, { ...enrolling, ...options.cookies })
+    assert.equal(await whoAmI(res.cookies[SESSION]), user.email)
+    assert.equal(res.body.backupCodes.length, 10)
+    const next = await passwordStep()
+    assert.deepEqual([next.body.next, next.body.hasTotp, next.body.hasPasskey], ['code', false, true])
+    assert.equal((await post('/code', { code: res.body.backupCodes[0] }, next.cookies)).status, 200)
+  })
+
+  it('kan bare legges til med en utfordring laget for samme konto, og med brukerbekreftelse', async () => {
+    const mine = bearer((await enroll()).token)
+    const options = await post('/passkey/register/options', {}, {}, mine)
+    const login = await start()
+    const add = (challenge: string, cookies: Record<string, string>, headers = mine, verified = true) =>
+      post('/passkey/register/verify', { response: authenticator().register(challenge, { verified }) }, cookies, headers)
+    assert.equal((await add(options.body.challenge, {})).status, 400)
+    assert.equal((await add(login.body.challenge, login.cookies)).status, 400)
+    assert.equal((await add(options.body.challenge, options.cookies, t.editor)).status, 400)
+    assert.equal((await add(options.body.challenge, options.cookies, mine, false)).status, 400)
+    assert.deepEqual((await t.rest('GET', '/users/mfa/status', mine)).body.passkeys, [])
+    assert.equal((await add(options.body.challenge, options.cookies)).status, 200)
+  })
+
+  it('logger inn eieren av passkeyen, også når flere har en', async () => {
+    const first = user
+    const device = await register((await enroll()).token)
+    const email = `annen-redaktor${n}@example.com`
+    user = { id: (await t.payload.create({ collection: 'users', data: { email, password: PASSWORD } as any })).id as number, email }
+    const other = await register((await enroll()).token)
+    for (const [owner, key] of [[first, device], [user, other]] as const) {
+      const { body, cookies } = await start()
+      const res = await post('/passkey/login/verify', { response: key.sign(body.challenge) }, cookies)
+      assert.equal(await whoAmI(res.cookies[SESSION]), owner.email)
+    }
+  })
+
+  it('godtar ikke en utfordring laget for å legge til en passkey', async () => {
+    const { token } = await enroll()
+    const device = await register(token)
+    const { body, cookies } = await post('/passkey/register/options', {}, {}, bearer(token))
+    assert.equal((await post('/passkey/login/verify', { response: device.sign(body.challenge) }, cookies)).status, 400)
+  })
+
+  it('bare den valgte fjernes, og det havner i loggen', async () => {
+    const { token } = await enroll()
+    const lost = await register(token)
+    const kept = await register(token)
+    const id = lost.sign('x').id
+    await post('/passkey/remove', { id: 'finnes-ikke' }, {}, bearer(token))
+    assert.ok(!(await logged()).includes('account:passkeyRemoved'))
+    await post('/passkey/remove', { id }, {}, bearer(token))
+    assert.ok((await logged()).includes('account:passkeyRemoved'))
+    const { body, cookies } = await start()
+    assert.equal((await post('/passkey/login/verify', { response: kept.sign(body.challenge) }, cookies)).status, 200)
   })
 
   it('avvises med feil signatur, nettsted, utfordring eller uten brukerbekreftelse', async () => {
@@ -328,6 +455,21 @@ describe('kontoen', () => {
     const { token } = await enroll()
     assert.equal((await t.rest('POST', '/users/logout', bearer(token))).status, 200)
     assert.equal(await whoAmI(token), null)
+  })
+
+  it('innloggingsloggen setter «sist innlogget», og er stengt for API-nøkler', async () => {
+    const lastSignIn = async () => (await t.payload.findByID({ collection: 'users', id: user.id })).lastSignIn
+    await passwordStep('feil-passord')
+    assert.equal(await lastSignIn() ?? null, null)
+    const { token } = await enroll()
+    assert.ok(await lastSignIn())
+    await t.rest('PATCH', `/users/${user.id}`, bearer(token), { lastSignIn: '2000-01-01' })
+    assert.ok(!String(await lastSignIn()).startsWith('2000'))
+    for (const slug of ['sign-in-log', 'change-log']) {
+      assert.equal((await t.rest('GET', `/${slug}`, bearer(token))).status, 200, slug)
+      assert.equal((await t.rest('GET', `/${slug}`, t.editor)).status, 403, slug)
+      assert.equal((await t.rest('POST', `/${slug}`, bearer(token), {})).status, 403, slug)
+    }
   })
 
   it('endringer havner i endringsloggen med navn, men loggen kan ikke endres', async () => {
