@@ -5,6 +5,7 @@ import { getProvider } from './provider'
 import { remainingFor } from './fulfil'
 import { verifyQrPayload, qrUrlFor, normalizeQrScan } from './qr'
 import { sendTickets } from './email'
+import { hasVerifiedEmail } from './auth-otp'
 
 // Ticket shop endpoints (mounted under /api):
 //   GET  /commerce/tickets/availability?event=<id|slug>  – public: types + remaining
@@ -301,14 +302,18 @@ const scanConsume: Endpoint = { path: '/commerce/scan/:payload', method: 'post',
 export const ticketEndpoints: Endpoint[] = [availability, checkout, myTickets, emailMyTickets, qrImage, ticketStatus, scanCheck, scanConsume]
 
 // ---------------------------------------------------------------------------
-// Same-account: membership status for the logged-in customer (email is the
-// join key between customer accounts and the member register).
+// Same-account: membership status for the logged-in customer (the VERIFIED email is
+// the join key between customer accounts and the member register).
 const myMembership: Endpoint = {
   path: '/commerce/my/membership',
   method: 'get',
   handler: async (req) => {
     if (!isCustomer(req)) return json(req, 401, { error: 'ikke innlogget' })
-    const email = String((req.user as any).email || '').toLowerCase()
+    // Hvem som helst kan registrere en konto på en annens adresse: vis ingenting før
+    // kunden har stadfestet at adressen er deres.
+    const account = await req.payload.findByID({ collection: 'customers', id: req.user!.id, depth: 0, showHiddenFields: true })
+    if (!hasVerifiedEmail(account as any)) return json(req, 200, { member: null, verifyEmail: true })
+    const email = String(account.email).toLowerCase()
     // Relasjonen først (overlever e-postbytte), e-post som fallback — og
     // backfyll relasjonen lazily når e-posten matcher et frittstående medlem.
     let r = await req.payload.find({ collection: 'members', where: { customer: { equals: req.user!.id } }, limit: 1, depth: 0 })

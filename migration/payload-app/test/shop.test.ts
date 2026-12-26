@@ -182,6 +182,25 @@ describe('medlemskap', () => {
     assert.deepEqual((await members()).map((m) => m.memberId), [member.memberId])
   })
 
+  it('å fornye en annens medlemskap gir ikke tilgang til det', async () => {
+    await sales(true)
+    const member = await t.payload.create({
+      collection: 'members',
+      data: { name: 'Ola', email: 'ola@example.com', membershipType: 'ordinary', source: 'door', validUntil: '2020-01-01' },
+    })
+    const buyAs = async (email: string) => {
+      const { body } = await t.rest('POST', '/commerce/membership/checkout', t.customer, { name: 'Ola', email, membershipType: 'ordinary' })
+      await pay(body.orderId)
+      return (await t.payload.find({ collection: 'members', where: { email: { equals: email } }, depth: 0 })).docs[0] as any
+    }
+    const renewed = await buyAs('ola@example.com')
+    assert.equal(renewed.id, member.id)
+    assert.equal(renewed.active, true)
+    assert.equal(renewed.customer ?? null, null)
+    // Et nytt medlem kobles til kontoen som kjøpte det
+    assert.equal((await buyAs('ny-medlem@example.com')).customer, t.customerId)
+  })
+
   it('medlemskortet viser navnet som tekst, ikke HTML', async () => {
     const member = await t.payload.create({
       collection: 'members',

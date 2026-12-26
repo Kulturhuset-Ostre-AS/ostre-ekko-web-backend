@@ -1,5 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
+const internal = { hidden: true, access: { create: () => false, read: () => false, update: () => false } }
+
 // Public customer accounts (ticket + membership buyers) — SEPARATE from the
 // admin `users` collection. Payload auto-provides /api/customers/login, logout,
 // me, forgot-password etc. Registration is open (public create); customers can
@@ -59,10 +61,17 @@ export const Customers: CollectionConfig = {
   },
   fields: [
     { name: 'name', type: 'text' },
+    // Adressen kunden sist har stadfestet med engangskode. Gjelder bare så lenge den er
+    // lik e-posten på kontoen (hasVerifiedEmail i commerce/auth-otp.ts).
+    { name: 'verifiedEmail', type: 'text', ...internal },
     // OTP-feltene (se kommentar over): aldri lesbare/skrivbare via API.
-    { name: 'otpCodeHash', type: 'text', hidden: true, access: { read: () => false, update: () => false } },
-    { name: 'otpResetToken', type: 'text', hidden: true, access: { read: () => false, update: () => false } },
-    { name: 'otpExpiresAt', type: 'date', hidden: true, access: { read: () => false, update: () => false } },
-    { name: 'otpAttempts', type: 'number', hidden: true, access: { read: () => false, update: () => false } },
+    { name: 'otpCodeHash', type: 'text', ...internal },
+    { name: 'otpResetToken', type: 'text', ...internal },
+    { name: 'otpExpiresAt', type: 'date', ...internal },
+    { name: 'otpAttempts', type: 'number', ...internal },
+    // Grensene for hvor mange koder som sendes.
+    { name: 'otpSentAt', type: 'date', ...internal },
+    { name: 'otpDayStart', type: 'date', ...internal },
+    { name: 'otpCodesSent', type: 'number', ...internal },
   ],
 }
