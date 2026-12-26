@@ -6,11 +6,13 @@ on:
   pull_request:
     paths:
       - 'migration/**'
+      - '!migration/**/*.md'
       - '.github/workflows/payload-tests.yml'
   push:
     branches: [main, feat/payload-cloud-deploy]
     paths:
       - 'migration/**'
+      - '!migration/**/*.md'
       - '.github/workflows/payload-tests.yml'
 
 permissions:
