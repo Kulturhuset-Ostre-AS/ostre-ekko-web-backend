@@ -319,6 +319,28 @@ describe('medlemskap', () => {
     assert.equal((await order(body.orderId)).member, member.id)
   })
 
+  it('gir et ledig medlemsnummer etter at et medlem er slettet', async () => {
+    await sales(true)
+    const door = (name: string) =>
+      t.payload.create({ collection: 'members', data: { name, email: `${name}${n}@example.com`, membershipType: 'ordinary', source: 'door', validUntil: '2100-01-01' } })
+    const first = await door('forst')
+    const last = await door('sist')
+    await t.payload.delete({ collection: 'members', id: first.id })
+    const { orderId } = (await join({ email: `ny${n}@example.com` })).body
+    assert.equal((await pay(orderId)).status, 302)
+    const member = await t.payload.findByID({ collection: 'members', id: (await order(orderId)).member })
+    const number = (id?: string | null) => Number(id!.split('-')[2])
+    assert.equal(number(member.memberId), number(last.memberId) + 1)
+  })
+
+  it('gir alle medlemskapet når flere betaler samtidig', async () => {
+    await sales(true)
+    const orders: number[] = []
+    for (let i = 0; i < 4; i++) orders.push((await join({ email: `samtidig${n}-${i}@example.com` })).body.orderId)
+    assert.deepEqual(await Promise.all(orders.map(async (id) => (await pay(id)).status)), [302, 302, 302, 302])
+    assert.equal(new Set(await Promise.all(orders.map(async (id) => (await order(id)).member))).size, 4)
+  })
+
   it('kunden ser bare sitt eget medlemskap', async () => {
     const mine = async (headers: object) => (await t.rest('GET', '/commerce/my/membership', headers as any)).body.member
     const member = await t.payload.create({

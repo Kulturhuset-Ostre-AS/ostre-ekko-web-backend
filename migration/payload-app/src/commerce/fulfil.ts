@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { Payload, RequiredDataFromCollectionSlug } from 'payload'
 import { seasonFromKey } from './seasons'
 import { sendReceipt, sendTickets } from './email'
 import { newTicketCode } from './qr'
@@ -8,14 +8,30 @@ import { hasVerifiedEmail } from './auth-otp'
 // provider today and the real Vipps webhook later — both call completePayment,
 // which is idempotent on order status (double webhook delivery is a no-op).
 
-/** Next sequential member ID for the year, e.g. EKKO-2026-0042. */
+/** Next member ID for the year, e.g. EKKO-2026-0042: one above the highest in use. Counting
+ * the members instead would hand out a taken number once one of them has been deleted. */
 export async function nextMemberId(payload: Payload, year: number): Promise<string> {
   const prefix = `EKKO-${year}-`
-  const { totalDocs } = await payload.count({
-    collection: 'members',
-    where: { memberId: { like: prefix } },
-  })
-  return `${prefix}${String(totalDocs + 1).padStart(4, '0')}`
+  const res: any = await (payload.db as any).drizzle.execute(
+    `SELECT max(substring(member_id from '[0-9]+$')::int) AS n FROM members WHERE member_id ~ '^${prefix}[0-9]+$'`,
+  )
+  return `${prefix}${String(Number(res.rows[0].n ?? 0) + 1).padStart(4, '0')}`
+}
+
+/** Two payments can arrive at once and pick the same number. The unique index stops the
+ * second one, which then takes the next number: the buyer has already paid. */
+async function createMember(payload: Payload, data: Omit<RequiredDataFromCollectionSlug<'members'>, 'memberId'>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await payload.create({
+        collection: 'members',
+        data: { ...data, memberId: await nextMemberId(payload, new Date().getFullYear()) },
+      })
+    } catch (err: any) {
+      const taken = err?.data?.errors?.some((e: { path?: string }) => e.path === 'memberId')
+      if (!taken || attempt === 5) throw err
+    }
+  }
 }
 
 /** Fortløpende kvitteringsnummer fra receipt_number_seq — tildeles kun ved
@@ -76,10 +92,7 @@ export async function completePayment(
 
   const member = existing.docs[0]
     ? ((await payload.update({ collection: 'members', id: existing.docs[0].id, data: memberData })) as { id: number; memberId?: string })
-    : await payload.create({
-        collection: 'members',
-        data: { ...memberData, memberId: await nextMemberId(payload, new Date().getFullYear()) },
-      })
+    : await createMember(payload, memberData)
 
   await payload.update({
     collection: 'orders',
